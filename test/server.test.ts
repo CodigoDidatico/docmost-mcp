@@ -25,7 +25,7 @@ const statusWithHost = (url: string, host: string, token: string) =>
       .end(body);
   });
 
-test('lists the 24 tools with their annotations and sends the instructions', async (t) => {
+test('lists the 25 tools with their annotations and sends the instructions', async (t) => {
   const { docmost, server } = await startHarness(t, []);
   const { tools } = await server.client.listTools();
   const readOnly = { readOnlyHint: true, openWorldHint: true };
@@ -33,6 +33,7 @@ test('lists the 24 tools with their annotations and sends the instructions', asy
 
   assert.deepEqual(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations])), {
     get_workspace: readOnly,
+    get_space: readOnly,
     list_members: readOnly,
     create_space: { ...write, destructiveHint: false },
     update_space: { ...write, destructiveHint: true, idempotentHint: true },
@@ -99,6 +100,7 @@ test('read-only mode lists only the tools that leave Docmost unchanged, and reje
     tools.map((tool) => tool.name),
     [
       'get_workspace',
+      'get_space',
       'list_members',
       'list_pages',
       'find_pages',

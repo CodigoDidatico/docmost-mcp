@@ -35,7 +35,18 @@ export type FakeRevision = { id: string; title: string; content: EditorNode; cre
 
 export type FakeMember = { id: string; name: string; email?: string; role?: string };
 
-export type FakeSpace = { id: string; name: string; slug: string; description?: string | null };
+export type FakeHomePage = { id: string; slugId: string; title?: string | null; icon?: string | null };
+
+export type FakeSpace = {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  visibility?: string;
+  memberCount?: number;
+  role?: string;
+  homePage?: FakeHomePage | null;
+};
 
 export type FakeComment = {
   id: string;
@@ -903,7 +914,18 @@ export const startFakeDocmost = async (
       send(
         response,
         space === undefined ? 404 : 200,
-        space === undefined ? { message: 'Space not found' } : { data: space },
+        space === undefined
+          ? { message: 'Space not found' }
+          : {
+              data: {
+                ...space,
+                description: space.description ?? null,
+                visibility: space.visibility ?? 'open',
+                memberCount: space.memberCount ?? members.length,
+                membership: { userId: ACCOUNT.id, role: space.role ?? 'admin' },
+                homePage: space.homePage ?? null,
+              },
+            },
       );
       return;
     }
