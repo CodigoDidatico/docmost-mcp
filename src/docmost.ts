@@ -14,6 +14,7 @@ import {
   type LiveDocument,
 } from './collab.js';
 import type { DocmostConfig } from './config.js';
+import { unifiedDiff } from './diff.js';
 import { positionBetween } from './position.js';
 
 export const MAX_LIST_ITEMS = 1000;
@@ -1949,6 +1950,60 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return { ...revision, markdown: content ? editorToMarkdown(content) : '' };
   };
 
+  const readOwnedRevision = async (pageReference: string, historyId: string) => {
+    const revision = await getPageRevision(historyId);
+    const normalized = normalizePageReference(pageReference);
+    if (normalized !== revision.pageId && normalized !== revision.slugId) {
+      throw new DocmostError(`Revision ${revision.id} belongs to another page, not ${pageReference}.`);
+    }
+    return revision;
+  };
+
+  const diffPageVersions = async (input: {
+    pageId: string;
+    fromHistoryId: string;
+    toHistoryId?: string;
+    context: number;
+    maxLines: number;
+  }) => {
+    const fromId = input.fromHistoryId.trim();
+    const toId = input.toHistoryId?.trim();
+    if (toId !== undefined && toId === fromId) {
+      throw new DocmostError(`Revision ${fromId} cannot be compared with itself.`);
+    }
+    const from = await readOwnedRevision(input.pageId, fromId);
+    const to =
+      toId === undefined
+        ? await post('/pages/info', { pageId: from.pageId }, editorPageSchema).then((page) => ({
+            historyId: 'current',
+            createdAt: page.updatedAt ?? null,
+            title: page.title ?? null,
+            markdown: page.content ? editorToMarkdown(page.content) : '',
+          }))
+        : await readOwnedRevision(input.pageId, toId).then((revision) => ({
+            historyId: revision.id,
+            createdAt: revision.createdAt,
+            title: revision.title ?? null,
+            markdown: revision.markdown,
+          }));
+    const compared = unifiedDiff(from.markdown, to.markdown, { context: input.context, maxLines: input.maxLines });
+    return {
+      pageId: from.pageId,
+      from: {
+        historyId: from.id,
+        createdAt: from.createdAt,
+        author: from.lastUpdatedBy?.name ?? null,
+        title: from.title ?? null,
+      },
+      to: { historyId: to.historyId, createdAt: to.createdAt, title: to.title },
+      titleChanged: (from.title ?? null) !== to.title,
+      stats: { added: compared.added, removed: compared.removed },
+      truncated: compared.truncated,
+      nextFromLine: compared.nextFromLine,
+      diff: compared.diff,
+    };
+  };
+
   const listRecentPages = (spaceId: string | undefined, limit: number, cursor?: string) =>
     fetchCursorPage('/pages/recent', { spaceId }, recentPageSchema, limit, cursor);
 
@@ -3285,6 +3340,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
     getPage,
     listPageHistory,
     getPageRevision,
+    diffPageVersions,
     listRecentPages,
     getBreadcrumbs,
     getCurrentUser,
