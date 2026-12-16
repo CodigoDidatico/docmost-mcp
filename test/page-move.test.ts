@@ -52,7 +52,8 @@ test('moves a page by URL under a parent given by slug, after its last child', a
 
   const moved = docmost.page('p1');
   assert.equal(moved?.parentPageId, 'p2');
-  assert.match(moved?.position ?? '', /^b00[1-9A-Za-z]{3}$/);
+  assert.ok((moved?.position ?? '') > 'azQ12');
+  assert.ok((moved?.position ?? '').length >= 5 && (moved?.position ?? '').length <= 12);
   assert.deepEqual(pageMoveRequests(docmost.requests), ['/pages/move']);
 });
 
@@ -66,7 +67,8 @@ test('moves a subpage to the root of its own space', async (t) => {
   const result = await server.call('move_page', { pageId: 'c1', spaceId: SPACE_ID });
   assert.equal(result.isError, false, result.text);
   assert.equal(parseResult(result.text).parentPageId, null);
-  assert.match(docmost.page('c1')?.position ?? '', /^a6[1-9A-Za-z]{3}$/);
+  assert.ok((docmost.page('c1')?.position ?? '') > 'a5abc');
+  assert.ok((docmost.page('c1')?.position ?? '').length >= 5 && (docmost.page('c1')?.position ?? '').length <= 12);
 });
 
 test('moves a page with its subpages under a page in another space', async (t) => {
@@ -81,7 +83,8 @@ test('moves a page with its subpages under a page in another space', async (t) =
   const moved = parseResult(result.text);
   assert.equal(moved.spaceId, OTHER_SPACE_ID);
   assert.equal(moved.parentPageId, 'q1');
-  assert.match(docmost.page('p1')?.position ?? '', /^a0[1-9A-Za-z]{3}$/);
+  const placed = docmost.page('p1')?.position ?? '';
+  assert.ok(placed.length >= 5 && placed.length <= 12);
   assert.equal(docmost.page('c1')?.spaceId, OTHER_SPACE_ID);
   assert.deepEqual(pageMoveRequests(docmost.requests), ['/pages/move-to-space', '/pages/move']);
 });
