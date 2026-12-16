@@ -31,6 +31,7 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 | Tool | What it does |
 |---|---|
 | `get_workspace` | Returns the workspace with its member count, the account the server is signed in as with its email and role, and the spaces it can see with their ids |
+| `get_space` | Returns one space, with its description, visibility, member count, this account's role and its home page |
 | `list_members` | Lists the workspace's members with names, emails and roles, optionally filtered by name or email |
 | `create_space` | Creates a space with a name and slug; needs a workspace admin |
 | `update_space` | Renames a space or changes its slug or description; needs space admin rights |

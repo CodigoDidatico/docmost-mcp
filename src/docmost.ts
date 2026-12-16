@@ -54,6 +54,20 @@ export const spaceSchema = z.object({
   description: z.string().nullish(),
 });
 
+const spaceInfoSchema = spaceSchema.extend({
+  visibility: z.string().nullish(),
+  memberCount: z.number().nullish(),
+  membership: z.object({ role: z.string().nullish() }).nullish(),
+  homePage: z
+    .object({
+      id: z.string(),
+      slugId: z.string(),
+      title: z.string().nullish(),
+      icon: z.string().nullish(),
+    })
+    .nullish(),
+});
+
 const treePageSchema = z.object({
   id: z.string(),
   slugId: z.string(),
@@ -2567,6 +2581,30 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return { id: attachmentId.trim(), deleted: true };
   };
 
+  const getSpace = async (spaceId: string) => {
+    const space = await post('/spaces/info', { spaceId }, spaceInfoSchema);
+    const homePage = space.homePage;
+    return {
+      id: space.id,
+      name: space.name,
+      slug: space.slug,
+      description: space.description ?? null,
+      visibility: space.visibility ?? null,
+      memberCount: space.memberCount ?? null,
+      role: space.membership?.role ?? null,
+      homePage:
+        homePage === undefined || homePage === null
+          ? null
+          : {
+              id: homePage.id,
+              slugId: homePage.slugId,
+              title: homePage.title ?? null,
+              icon: homePage.icon ?? null,
+              url: pageUrl(homePage.slugId),
+            },
+    };
+  };
+
   const createSpace = (input: CreateSpaceInput): Promise<DocmostSpace> =>
     post('/spaces/create', { name: input.name, slug: input.slug, description: input.description }, spaceSchema);
 
@@ -2768,6 +2806,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
   return {
     pageUrl,
     listSpaces,
+    getSpace,
     listChildPages,
     searchPages,
     getPage,

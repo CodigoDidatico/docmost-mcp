@@ -223,6 +223,26 @@ const liveMergeSkippedOutput = z.string().optional().describe('Why the live docu
 
 const spaceOutput = spaceSchema.loose();
 
+const spaceDetailsOutput = z.looseObject({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  description: z.string().nullable(),
+  visibility: z.string().nullable().describe('open, visible to every workspace member, or private.'),
+  memberCount: z.number().nullable(),
+  role: z.string().nullable().describe("This account's role in the space: admin, writer or reader."),
+  homePage: z
+    .looseObject({
+      id: z.string(),
+      slugId: z.string(),
+      title: z.string().nullable(),
+      icon: z.string().nullable(),
+      url: z.string(),
+    })
+    .nullable()
+    .describe('The page opened for this space, or null when it has none.'),
+});
+
 const memberOutput = z.looseObject({
   id: z.string(),
   name: z.string().nullable(),
@@ -520,6 +540,19 @@ const createServer = (): McpServer => {
           ...(spaces.complete ? {} : { note: `first ${MAX_LIST_ITEMS} spaces only; the rest were not fetched` }),
         };
       }),
+  );
+
+  server.registerTool(
+    'get_space',
+    {
+      title: 'Get a Docmost space',
+      description:
+        "Returns one space by id, with its description, visibility, member count, this account's role, and its home page. Any member of the space can read it.",
+      inputSchema: { spaceId: z.string().min(1).describe('Space id from get_workspace.') },
+      outputSchema: spaceDetailsOutput,
+      annotations: readOnlyAnnotations,
+    },
+    ({ spaceId }) => runTool<typeof spaceDetailsOutput>((client) => client.getSpace(spaceId)),
   );
 
   server.registerTool(

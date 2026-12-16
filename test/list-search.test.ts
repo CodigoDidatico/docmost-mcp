@@ -58,6 +58,47 @@ test('list_pages never returns more than the cap, even from a batch larger than 
   assert.equal(note, 'first 1000 pages only; the rest were not fetched]');
 });
 
+test('get_space returns one space with its role and home page', async (t) => {
+  const { docmost, server } = await startHarness(t, [makePage({ id: 'home', title: 'Start here' })], {
+    spaces: [
+      {
+        id: SPACE_ID,
+        name: 'General',
+        slug: 'general',
+        description: 'Company wiki',
+        visibility: 'private',
+        memberCount: 4,
+        role: 'writer',
+        homePage: { id: 'home', slugId: 'Shome', title: 'Start here', icon: '🏠' },
+      },
+    ],
+  });
+
+  const result = await server.call('get_space', { spaceId: SPACE_ID });
+  assert.equal(result.isError, false, result.text);
+  assert.deepEqual(JSON.parse(result.text), {
+    id: SPACE_ID,
+    name: 'General',
+    slug: 'general',
+    description: 'Company wiki',
+    visibility: 'private',
+    memberCount: 4,
+    role: 'writer',
+    homePage: {
+      id: 'home',
+      slugId: 'Shome',
+      title: 'Start here',
+      icon: '🏠',
+      url: `${docmost.url}/p/Shome`,
+    },
+  });
+  assert.deepEqual(result.structured, JSON.parse(result.text));
+
+  const missing = await server.call('get_space', { spaceId: 'missing' });
+  assert.equal(missing.isError, true);
+  assert.match(missing.text, /Space not found/);
+});
+
 test('get_workspace lists every space, and says when it stopped at the item cap', async (t) => {
   const spaces = Array.from({ length: 1001 }, (_, index) => ({
     id: `s${index}`,
