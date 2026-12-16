@@ -3178,7 +3178,8 @@ export const createDocmostClient = (config: DocmostConfig) => {
     try {
       return (await post('/spaces/watched-ids', {}, watchedSpaceIdsSchema)).items;
     } catch (error) {
-      if (error instanceof MissingEndpointError) {
+      // Watch state is extra detail: get_workspace must still answer when it can't be read.
+      if (error instanceof MissingEndpointError || (error instanceof DocmostError && error.status === 403)) {
         return undefined;
       }
       throw error;

@@ -144,3 +144,12 @@ test('a space the account cannot inspect for watches still returns the space', a
   assert.equal(space.watching, undefined);
   assert.equal(space.name, 'General');
 });
+
+test('get_workspace still answers when the watched spaces cannot be read', async (t) => {
+  const { docmost, server } = await startHarness(t, []);
+  docmost.failEndpoint('/spaces/watched-ids', 403, 'Forbidden');
+
+  const workspace = resultOf(await server.call('get_workspace'));
+  assert.equal(workspace.spaces[0].watching, undefined);
+  assert.equal(workspace.spaces[0].name, 'General');
+});
