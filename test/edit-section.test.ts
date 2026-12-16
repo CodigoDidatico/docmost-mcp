@@ -275,17 +275,10 @@ test('delete needs a heading, and a section edit with a title or icon is refused
 });
 
 for (const mode of MODES) {
-  test(`[${mode}] a section edit is refused when it would delete a comment or an unsupported block`, async (t) => {
-    const commented = guide();
-    const { docmost, edit, saved } = await harness(t, mode, commented);
-    const replace = await edit({ heading: 'Usage', operation: 'replace', markdown: 'Fresh.' });
-    assert.equal(replace.isError, true);
-    assert.equal(
-      replace.text,
-      'Refused: this section holds content Markdown cannot carry (comment), which this edit would delete. Nothing changed.',
-    );
-    assert.deepEqual(saved(), commented);
-    assert.deepEqual(docmost.writes(), []);
+  test(`[${mode}] a section edit keeps comment threads but is refused when it would delete an unsupported block`, async (t) => {
+    const { edit } = await harness(t, mode, guide());
+    const { summary } = await edit({ heading: 'Usage', operation: 'replace', markdown: 'Fresh.' });
+    assert.equal(summary.commentHighlightsRemoved, 1);
 
     const diagram = doc(
       heading(2, 'Diagrams'),

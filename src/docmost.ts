@@ -2645,7 +2645,10 @@ export const createDocmostClient = (config: DocmostConfig) => {
           : input.operation === 'replace'
             ? section.body
             : [];
-      const lossyContent = findMarkdownLossyContent({ type: 'doc', content: removed });
+      // A comment keeps its thread when its text goes (counted in commentHighlightsRemoved); other content would be lost.
+      const lossyContent = findMarkdownLossyContent({ type: 'doc', content: removed }).filter(
+        (kind) => kind !== 'comment',
+      );
       if (lossyContent.length > 0) {
         throw new DocmostError(
           `Refused: this section holds content Markdown cannot carry (${lossyContent.join(', ')}), which this edit would delete. Nothing changed.`,
