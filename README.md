@@ -40,10 +40,10 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 | `get_page` | Returns a page as Markdown, 500 lines at a time by default, with its id, space, parent, URL, `updatedAt`, the path of pages above it and, on Docmost 0.90 and newer, its labels; or one heading's `section`; or, with `outline`, only its headings and their line numbers; with `historyId`, reads a saved revision instead |
 | `list_page_history` | Lists a page's saved revisions, newest first, with author, contributors and time |
 | `list_page_links` | Lists the pages linking to a page, or the pages it links to, on Docmost 0.90 and newer |
-| `create_page` | Creates a page from Markdown, at a space root or under a parent page |
+| `create_page` | Creates a page from Markdown, at a space root or under a parent page, optionally immediately before or after a sibling |
 | `update_page` | Replaces, appends to or prepends to a page body, or with `heading` only that heading's section, which can also be deleted; can rename the page or change its icon; in a call of their own, adds and removes labels by name |
 | `replace_page_text` | Replaces an exact piece of text in a page, in place when it is plain text, leaving the rest of the page as it is |
-| `move_page` | Moves a page and its subpages under another page or to a space root, including into another space; with `copy`, copies them there without comments, or next to the original when no destination is given |
+| `move_page` | Moves a page and its subpages under another page or to a space root, including into another space, optionally immediately before or after a sibling; with `copy`, copies them there without comments, or next to the original when no destination is given |
 | `delete_page` | Moves a page and its subpages to the space's trash; never deletes permanently |
 | `restore_page` | Restores a page and its subpages from the trash, or with `historyId` puts a saved revision back as the page's body and title, diagrams, mentions and formatting included |
 | `list_comments` | Lists a page's open comment threads with their replies, or every thread with `includeResolved` |
@@ -61,6 +61,8 @@ Every tool that takes a page accepts a page id, a slug id, or the page URL copie
 Every tool except `get_page` publishes an output schema and returns its result as structured content as well as JSON text. `get_page` returns text only, because some clients give the model just the structured half, where a page's Markdown would arrive as one escaped JSON string.
 
 `get_workspace` returns at most 1000 spaces and `list_pages` at most 1000 pages; a longer list comes with a note saying it was cut short. `list_pages` with `depth` walks the sidebar one level per request and nests the result, still within that 1000-page cap. The deepest level keeps `hasChildren` and does not include another `children` array.
+
+`beforePageId` and `afterPageId` on `create_page` and `move_page` place a page immediately before or after a sibling, using the same fractional position keys as Docmost's sidebar. Docmost's create endpoint has no position field, so a new page is appended and then moved. Giving both ids requires those two siblings to be next to each other.
 
 Pass the `updatedAt` from `get_page` as `expectedUpdatedAt` to `update_page`, and the change is refused if someone changed the page in the meantime. `replace_page_text` reads the current body itself, so it applies on top of other people's changes as long as the text still matches exactly once.
 

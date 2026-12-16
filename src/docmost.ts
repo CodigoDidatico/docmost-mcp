@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -14,6 +14,7 @@ import {
   type LiveDocument,
 } from './collab.js';
 import type { DocmostConfig } from './config.js';
+import { positionBetween } from './position.js';
 
 export const MAX_LIST_ITEMS = 1000;
 const PAGE_SIZE = 100;
@@ -1317,7 +1318,12 @@ export type DocmostPage = Omit<z.infer<typeof pageSchema>, 'content'> & { markdo
 
 export type ContentOperation = 'replace' | 'append' | 'prepend';
 
-export type CreatePageInput = {
+export type PagePlacement = {
+  beforePageId?: string;
+  afterPageId?: string;
+};
+
+export type CreatePageInput = PagePlacement & {
   spaceId?: string;
   parentPageId?: string;
   title: string;
@@ -1365,13 +1371,13 @@ export type RestorePageRevisionInput = {
   expectedUpdatedAt?: string;
 };
 
-export type DuplicatePageInput = {
+export type DuplicatePageInput = PagePlacement & {
   pageId: string;
   parentPageId?: string;
   spaceId?: string;
 };
 
-export type MovePageInput = {
+export type MovePageInput = PagePlacement & {
   pageId: string;
   parentPageId?: string;
   spaceId?: string;
@@ -1511,56 +1517,13 @@ export const normalizePageReference = (pageReference: string): string => {
   return pageSlug.slice(pageSlug.lastIndexOf('-') + 1);
 };
 
-const BASE_62_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const POSITION_JITTER_LENGTH = 3;
-
-const integerPartLength = (position: string): number => {
-  const head = position.charCodeAt(0);
-  if (head >= 97 && head <= 122) {
-    return head - 97 + 2;
-  }
-  if (head >= 65 && head <= 90) {
-    return 90 - head + 2;
-  }
-  throw new DocmostError(`Unexpected page position "${position}" from Docmost.`);
-};
-
-const incrementInteger = (integer: string): string | undefined => {
-  const head = integer.charAt(0);
-  const digits = integer.slice(1).split('');
-  for (let index = digits.length - 1; index >= 0; index--) {
-    const next = BASE_62_DIGITS.indexOf(digits[index] ?? '0') + 1;
-    if (next < BASE_62_DIGITS.length) {
-      digits[index] = BASE_62_DIGITS.charAt(next);
-      return head + digits.join('');
-    }
-    digits[index] = '0';
-  }
-  if (head === 'Z') {
-    return 'a0';
-  }
-  if (head === 'z') {
-    return undefined;
-  }
-  const nextHead = String.fromCharCode(head.charCodeAt(0) + 1);
-  if (nextHead > 'a') {
-    digits.push('0');
-  } else {
-    digits.pop();
-  }
-  return nextHead + digits.join('');
-};
-
-// Docmost orders siblings by jittered fractional-index keys of 5 to 12 characters.
 export const positionAfter = (lastPosition: string | undefined): string => {
-  const integer =
-    lastPosition === undefined
-      ? 'a0'
-      : (incrementInteger(lastPosition.slice(0, integerPartLength(lastPosition))) ?? lastPosition);
-  const jitter = Array.from({ length: POSITION_JITTER_LENGTH }, () =>
-    BASE_62_DIGITS.charAt(1 + randomInt(BASE_62_DIGITS.length - 1)),
-  ).join('');
-  return integer + jitter;
+  try {
+    return positionBetween(lastPosition, undefined);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new DocmostError(`Unexpected page position "${lastPosition}" from Docmost (${reason}).`);
+  }
 };
 
 export const createDocmostClient = (config: DocmostConfig) => {
@@ -1894,7 +1857,82 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return walk(target, depth);
   };
 
-  const createPage = async (input: CreatePageInput): Promise<DocmostPage> => {
+  const siblingPosition = async (
+    target: { spaceId: string } | { parentPageId: string },
+    excludePageId: string | undefined,
+    placement: PagePlacement,
+  ): Promise<string> => {
+    const siblings = (await listChildPages(target)).items.filter((sibling) => sibling.id !== excludePageId);
+    const ordered = [...siblings].sort((left, right) =>
+      (left.position ?? '') < (right.position ?? '') ? -1 : left.position === right.position ? 0 : 1,
+    );
+    const where = 'parentPageId' in target ? 'under that parent' : 'at that space root';
+    const anchor = async (reference: string | undefined) => {
+      if (reference === undefined) {
+        return undefined;
+      }
+      const normalized = normalizePageReference(reference);
+      const sibling = ordered.find((candidate) => candidate.id === normalized || candidate.slugId === normalized);
+      if (sibling === undefined) {
+        const page = await getPage(reference);
+        if (page.id === excludePageId) {
+          throw new DocmostError('A page cannot be placed before or after itself. Nothing changed.');
+        }
+        throw new DocmostError(
+          `${page.title ?? page.id} is not a sibling ${where}, so it cannot set where the page goes. Nothing changed.`,
+        );
+      }
+      if (!sibling.position) {
+        throw new DocmostError(
+          `${sibling.title ?? sibling.id} has no sidebar position, so it cannot set where the page goes. Nothing changed.`,
+        );
+      }
+      return sibling;
+    };
+
+    const after = await anchor(placement.afterPageId);
+    const before = await anchor(placement.beforePageId);
+    if (after !== undefined && before !== undefined && after.id === before.id) {
+      throw new DocmostError('beforePageId and afterPageId must be two different siblings. Nothing changed.');
+    }
+
+    let lower = after?.position ?? undefined;
+    let upper = before?.position ?? undefined;
+    if (after !== undefined && before !== undefined) {
+      if ((after.position ?? '') >= (before.position ?? '')) {
+        throw new DocmostError(
+          `${after.title ?? after.id} does not come before ${before.title ?? before.id} in the sidebar. Nothing changed.`,
+        );
+      }
+      const betweenThem = ordered.some(
+        (sibling) =>
+          sibling.id !== after.id &&
+          sibling.id !== before.id &&
+          (sibling.position ?? '') > (after.position ?? '') &&
+          (sibling.position ?? '') < (before.position ?? ''),
+      );
+      if (betweenThem) {
+        throw new DocmostError(
+          `${after.title ?? after.id} and ${before.title ?? before.id} are not next to each other. Nothing changed.`,
+        );
+      }
+    } else if (after !== undefined) {
+      const index = ordered.findIndex((sibling) => sibling.id === after.id);
+      upper = ordered[index + 1]?.position ?? undefined;
+    } else if (before !== undefined) {
+      const index = ordered.findIndex((sibling) => sibling.id === before.id);
+      lower = index > 0 ? (ordered[index - 1]?.position ?? undefined) : undefined;
+    }
+
+    try {
+      return positionBetween(lower, upper);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new DocmostError(`Could not place the page between those siblings (${reason}). Nothing changed.`);
+    }
+  };
+
+  const createPage = async (input: CreatePageInput): Promise<DocmostPage & { placementFailed?: string }> => {
     let { spaceId, parentPageId } = input;
     if (parentPageId) {
       const parentPage = await getPage(parentPageId);
@@ -1908,13 +1946,35 @@ export const createDocmostClient = (config: DocmostConfig) => {
       throw new DocmostError('Provide spaceId, parentPageId, or both.');
     }
 
-    return toPage(
+    const placement =
+      input.beforePageId !== undefined || input.afterPageId !== undefined
+        ? { beforePageId: input.beforePageId, afterPageId: input.afterPageId }
+        : undefined;
+    // /pages/create has no position field; Docmost appends the page, and /pages/move puts it in place.
+    const position =
+      placement === undefined
+        ? undefined
+        : await siblingPosition(parentPageId === undefined ? { spaceId } : { parentPageId }, undefined, placement);
+    const page = toPage(
       await post(
         '/pages/create',
         { spaceId, parentPageId, title: input.title, icon: input.icon, content: input.markdown, format: 'markdown' },
         pageSchema,
       ),
     );
+    if (position === undefined) {
+      return page;
+    }
+    try {
+      await post('/pages/move', { pageId: page.id, parentPageId: page.parentPageId ?? null, position }, z.unknown());
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return {
+        ...page,
+        placementFailed: `The page was created at the end of its siblings and could not be moved into place: ${reason}`,
+      };
+    }
+    return getPage(page.id);
   };
 
   const openLive = async (pageId: string, readOnly = false): Promise<{ live: LiveDocument } | { skipped: string }> => {
@@ -2437,14 +2497,27 @@ export const createDocmostClient = (config: DocmostConfig) => {
         `Parent page ${input.parentPageId} is in space ${parentPage.spaceId}, not ${input.spaceId}.`,
       );
     }
+    const wantsPlacement = input.beforePageId !== undefined || input.afterPageId !== undefined;
+    if (parentPage === undefined && input.spaceId === undefined && !wantsPlacement) {
+      throw new DocmostError('Provide parentPageId or spaceId.');
+    }
     const spaceId = parentPage?.spaceId ?? input.spaceId ?? page.spaceId;
+    const explicitRoot = parentPage === undefined && input.spaceId !== undefined;
+    const parentId = parentPage ? parentPage.id : explicitRoot ? null : (page.parentPageId ?? null);
+    const target = parentId === null ? { spaceId } : { parentPageId: parentId };
+    const placedPosition = wantsPlacement
+      ? await siblingPosition(target, page.id, {
+          beforePageId: input.beforePageId,
+          afterPageId: input.afterPageId,
+        })
+      : undefined;
     if (spaceId !== page.spaceId) {
       await post('/pages/move-to-space', { pageId: page.id, spaceId }, z.unknown());
     }
-    if (parentPage || spaceId === page.spaceId) {
-      const target = parentPage ? { parentPageId: parentPage.id } : { spaceId };
-      const position = positionAfter(await lastChildPosition(target, page.id));
-      await post('/pages/move', { pageId: page.id, parentPageId: parentPage?.id ?? null, position }, z.unknown());
+    const placeInParent = parentPage !== undefined || wantsPlacement || (explicitRoot && spaceId === page.spaceId);
+    if (placeInParent) {
+      const position = placedPosition ?? positionAfter(await lastChildPosition(target, page.id));
+      await post('/pages/move', { pageId: page.id, parentPageId: parentId, position }, z.unknown());
     }
     return getPage(page.id);
   };
@@ -2479,23 +2552,51 @@ export const createDocmostClient = (config: DocmostConfig) => {
       );
     }
     const spaceId = parentPage?.spaceId ?? input.spaceId ?? page.spaceId;
+    const wantsPlacement = input.beforePageId !== undefined || input.afterPageId !== undefined;
+    const placement = wantsPlacement ? { beforePageId: input.beforePageId, afterPageId: input.afterPageId } : undefined;
+    if (placement !== undefined) {
+      const destinationParentId =
+        parentPage !== undefined
+          ? parentPage.id
+          : input.spaceId !== undefined && input.spaceId !== page.spaceId
+            ? null
+            : (page.parentPageId ?? null);
+      await siblingPosition(
+        destinationParentId === null ? { spaceId } : { parentPageId: destinationParentId },
+        undefined,
+        placement,
+      );
+    }
     const copy = await post(
       '/pages/duplicate',
       { pageId: page.id, ...(spaceId === page.spaceId ? {} : { spaceId }) },
       duplicatedPageSchema,
     );
     const subpagesCopied = copy.childPageIds?.length ?? 0;
-    if (parentPage === undefined) {
+    if (parentPage === undefined && placement === undefined) {
       return { page: toPage(copy), subpagesCopied };
     }
     try {
-      return { page: await movePage({ pageId: copy.id, parentPageId: parentPage.id }), subpagesCopied };
+      return {
+        page: await movePage({
+          pageId: copy.id,
+          ...(parentPage ? { parentPageId: parentPage.id } : {}),
+          ...(parentPage === undefined && input.spaceId !== undefined && input.spaceId !== page.spaceId
+            ? { spaceId: input.spaceId }
+            : {}),
+          ...placement,
+        }),
+        subpagesCopied,
+      };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       return {
         page: toPage(copy),
         subpagesCopied,
-        moveFailed: `The copy was made but not moved under ${parentPage.title ?? parentPage.id}: ${reason}`,
+        moveFailed:
+          parentPage === undefined
+            ? `The copy was made but not placed among its siblings: ${reason}`
+            : `The copy was made but not moved under ${parentPage.title ?? parentPage.id}: ${reason}`,
       };
     }
   };
