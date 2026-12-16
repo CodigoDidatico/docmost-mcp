@@ -348,6 +348,16 @@ const linkedPagesOutput = z.looseObject({
   nextCursor: nextCursorOutput,
 });
 
+const beforePageSchema = pageReferenceSchema
+  .optional()
+  .describe(
+    'Place the page immediately before this sibling. It must already sit under the same parent; with afterPageId the two must be next to each other.',
+  );
+
+const afterPageSchema = pageReferenceSchema
+  .optional()
+  .describe('Place the page immediately after this sibling. It must already sit under the same parent.');
+
 const pageOutput = z.looseObject({
   id: z.string(),
   slugId: z.string(),
@@ -377,6 +387,15 @@ const replacedTextOutput = pageOutput.extend({
   editedInPlace: z.boolean().describe('false when the whole body was rewritten from Markdown.'),
   liveMerge: liveMergeOutput,
   liveMergeSkipped: liveMergeSkippedOutput,
+});
+
+const createdPageOutput = pageOutput.extend({
+  placementFailed: z
+    .string()
+    .optional()
+    .describe(
+      'Set when the page was created at the end because it could not be placed before or after the requested sibling.',
+    ),
 });
 
 const movedPageOutput = pageOutput.extend({
@@ -929,7 +948,7 @@ const createServer = (): McpServer => {
     {
       title: 'Create a Docmost page',
       description:
-        'Creates a page from Markdown at the root of a space or under a parent page, and returns its id and URL; titles need not be unique, so an existing page with the same title is left alone.',
+        'Creates a page from Markdown at the root of a space or under a parent page, and returns its id and URL; titles need not be unique, so an existing page with the same title is left alone. beforePageId or afterPageId places it next to that sibling instead of at the end.',
       inputSchema: {
         title: z.string().min(1).describe('Page title.'),
         markdown: z.string().describe('Page body in Markdown; do not repeat the title as a leading # heading.'),
@@ -938,14 +957,25 @@ const createServer = (): McpServer => {
           .optional()
           .describe('Create the page under this page instead of at the space root.'),
         icon: z.string().optional().describe('Optional emoji shown next to the title.'),
+        beforePageId: beforePageSchema,
+        afterPageId: afterPageSchema,
       },
-      outputSchema: pageOutput,
+      outputSchema: createdPageOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    ({ title, markdown, spaceId, parentPageId, icon }) =>
-      runTool<typeof pageOutput>(async (client) =>
-        summarizePage(client, await client.createPage({ title, markdown, spaceId, parentPageId, icon })),
-      ),
+    ({ title, markdown, spaceId, parentPageId, icon, beforePageId, afterPageId }) =>
+      runTool<typeof createdPageOutput>(async (client) => {
+        const { placementFailed, ...page } = await client.createPage({
+          title,
+          markdown,
+          spaceId,
+          parentPageId,
+          icon,
+          beforePageId,
+          afterPageId,
+        });
+        return { ...summarizePage(client, page), ...(placementFailed === undefined ? {} : { placementFailed }) };
+      }),
   );
 
   server.registerTool(
@@ -1082,7 +1112,7 @@ const createServer = (): McpServer => {
     {
       title: 'Move or copy a Docmost page',
       description:
-        'Moves a page and its subpages under another page or to the root of a space, including into another space, placing it last among its new siblings, or with copy copies them there without their comments.',
+        'Moves a page and its subpages under another page or to the root of a space, including into another space, placing it last among its new siblings, or with beforePageId or afterPageId next to that sibling. With neither parent nor space, those reorder it where it already is. With copy, copies them there without their comments.',
       inputSchema: {
         pageId: pageReferenceSchema,
         parentPageId: pageReferenceSchema
@@ -1094,6 +1124,8 @@ const createServer = (): McpServer => {
           .describe(
             "Space id from get_workspace; without parentPageId, moves or copies the page to the end of this space's root pages.",
           ),
+        beforePageId: beforePageSchema,
+        afterPageId: afterPageSchema,
         copy: z
           .boolean()
           .optional()
@@ -1104,16 +1136,25 @@ const createServer = (): McpServer => {
       outputSchema: movedPageOutput,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    ({ pageId, parentPageId, spaceId, copy }) =>
+    ({ pageId, parentPageId, spaceId, beforePageId, afterPageId, copy }) =>
       runTool<typeof movedPageOutput>(async (client) => {
         if (copy) {
-          const { page, ...result } = await client.duplicatePage({ pageId, parentPageId, spaceId });
+          const { page, ...result } = await client.duplicatePage({
+            pageId,
+            parentPageId,
+            spaceId,
+            beforePageId,
+            afterPageId,
+          });
           return { ...summarizePage(client, page), ...result };
         }
-        if (!parentPageId && !spaceId) {
+        if (!parentPageId && !spaceId && beforePageId === undefined && afterPageId === undefined) {
           throw new Error('Provide parentPageId or spaceId.');
         }
-        return summarizePage(client, await client.movePage({ pageId, parentPageId, spaceId }));
+        return summarizePage(
+          client,
+          await client.movePage({ pageId, parentPageId, spaceId, beforePageId, afterPageId }),
+        );
       }),
   );
 

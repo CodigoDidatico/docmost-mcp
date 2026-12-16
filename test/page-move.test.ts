@@ -98,6 +98,97 @@ test('moves a page to the root of another space with one request', async (t) => 
   assert.deepEqual(pageMoveRequests(docmost.requests), ['/pages/move-to-space']);
 });
 
+test('creates and moves a page immediately before or after a sibling', async (t) => {
+  const { docmost, server } = await startHarness(t, [
+    makePage({ id: 'a', position: 'a0aaa' }),
+    makePage({ id: 'b', position: 'a1aaa' }),
+    makePage({ id: 'c', position: 'a2aaa' }),
+    makePage({ id: 'mover', position: 'a3aaa' }),
+  ]);
+
+  const created = await server.call('create_page', {
+    title: 'Between',
+    markdown: 'Body',
+    spaceId: SPACE_ID,
+    afterPageId: 'a',
+    beforePageId: 'b',
+  });
+  assert.equal(created.isError, false, created.text);
+  const createdPage = docmost.page(String(created.structured?.id));
+  assert.ok((createdPage?.position ?? '') > 'a0aaa' && (createdPage?.position ?? '') < 'a1aaa');
+  assert.ok((createdPage?.position ?? '').length >= 5 && (createdPage?.position ?? '').length <= 12);
+
+  const beforeFirst = await server.call('create_page', {
+    title: 'First',
+    markdown: 'Body',
+    spaceId: SPACE_ID,
+    beforePageId: 'Sa',
+  });
+  assert.equal(beforeFirst.isError, false, beforeFirst.text);
+  assert.ok((docmost.page(String(beforeFirst.structured?.id))?.position ?? '') < 'a0aaa');
+
+  const afterLast = await server.call('move_page', { pageId: 'mover', afterPageId: 'c' });
+  assert.equal(afterLast.isError, false, afterLast.text);
+  assert.equal(docmost.page('mover')?.parentPageId, null);
+  assert.ok((docmost.page('mover')?.position ?? '') > 'a2aaa');
+
+  const placed = docmost.page('mover')?.position;
+  const notNextTo = await server.call('move_page', { pageId: 'mover', afterPageId: 'a', beforePageId: 'c' });
+  assert.equal(notNextTo.isError, true);
+  assert.match(notNextTo.text, /not next to each other/);
+  assert.equal(docmost.page('mover')?.position, placed);
+
+  const creates = docmost.requests.filter((request) => request.endpoint === '/pages/create').length;
+  const stranger = await server.call('create_page', {
+    title: 'Nope',
+    markdown: 'Body',
+    parentPageId: 'a',
+    afterPageId: 'b',
+  });
+  assert.equal(stranger.isError, true);
+  assert.match(stranger.text, /not a sibling/);
+  assert.equal(docmost.requests.filter((request) => request.endpoint === '/pages/create').length, creates);
+});
+
+test('a created page stays at the end when the follow-up move is refused', async (t) => {
+  const { docmost, server } = await startHarness(t, [makePage({ id: 'a', position: 'a0aaa' })]);
+  docmost.rejectMoves(400, 'Invalid move position');
+
+  const created = await server.call('create_page', {
+    title: 'Stuck',
+    markdown: 'Body',
+    spaceId: SPACE_ID,
+    beforePageId: 'a',
+  });
+  assert.equal(created.isError, false, created.text);
+  assert.match(String(created.structured?.placementFailed), /could not be moved into place/);
+  assert.equal(docmost.page(String(created.structured?.id))?.title, 'Stuck');
+});
+
+test('move_page with copy places the copy after a sibling, and a cross-space move can land before one', async (t) => {
+  const { docmost, server } = await startHarness(t, [
+    makePage({ id: 'a', title: 'Alpha', position: 'a0aaa' }),
+    makePage({ id: 'b', position: 'a1aaa' }),
+    makePage({ id: 'q1', spaceId: OTHER_SPACE_ID, position: 'a5aaa' }),
+  ]);
+
+  const copied = await server.call('move_page', { pageId: 'a', copy: true, afterPageId: 'b' });
+  assert.equal(copied.isError, false, copied.text);
+  const copy = docmost.page(String(copied.structured?.id));
+  assert.match(copy?.title ?? '', /^Copy of /);
+  assert.ok((copy?.position ?? '') > 'a1aaa');
+
+  const moved = await server.call('move_page', { pageId: 'a', spaceId: OTHER_SPACE_ID, beforePageId: 'q1' });
+  assert.equal(moved.isError, false, moved.text);
+  assert.equal(docmost.page('a')?.spaceId, OTHER_SPACE_ID);
+  assert.equal(docmost.page('a')?.parentPageId, null);
+  assert.ok((docmost.page('a')?.position ?? '') < 'a5aaa');
+  assert.deepEqual(
+    docmost.requests.map((request) => request.endpoint).filter((endpoint) => endpoint === '/pages/move-to-space'),
+    ['/pages/move-to-space'],
+  );
+});
+
 test('a move needs a destination, and a parent outside the given space is refused', async (t) => {
   const { docmost, server } = await startHarness(t, [
     makePage({ id: 'p1' }),
