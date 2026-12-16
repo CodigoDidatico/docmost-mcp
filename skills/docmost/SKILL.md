@@ -25,7 +25,8 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 - Whole body: `update_page` replace with `expectedUpdatedAt` from the read. Refused on pages holding comments, diagrams or embeds: edit by section instead.
 - New page: `create_page` with `parentPageId`; order with `beforePageId` / `afterPageId`. Verify with `list_pages` (`depth` for the tree).
 - Images and files: `upload_attachment`, then place the returned Markdown.
-- Comments: page-level, inline with `quote`, or a reply with `parentCommentId`. `@[Full Name]` mentions and notifies a member. Resolve with `update_comment` `resolved`.
+- Comments: page-level, inline with `quote`, or a reply with `parentCommentId`. Resolve with `update_comment` `resolved`.
+- Mentions: `@[Full Name]` in comments and page bodies mentions and notifies a member; `get_page` shows existing mentions the same way, so writing a body back keeps them.
 - After a live edit `updatedAt` is null: Docmost saves within ~45 s; a history revision appears 1-5 min later.
 - The sidebar does not refresh for API changes: reload the browser to see new or moved pages.
 - After publishing: re-read every touched page and compare with the source; report differences.
