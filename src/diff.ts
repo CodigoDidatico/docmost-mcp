@@ -80,6 +80,36 @@ const backtrack = (before: string[], after: string[], trace: Int32Array[], offse
   return changes.reverse();
 };
 
+// Myers keeps one frontier per edit step, so memory grows with (edits x lines). Shared head and tail lines are
+// matched first; a middle still over MAX_MYERS_LINES is shown as removed then added instead of risking the heap.
+export const MAX_MYERS_LINES = 8000;
+
+const boundedEditScript = (before: string[], after: string[]): Change[] => {
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) {
+    head += 1;
+  }
+  let tail = 0;
+  while (
+    tail < before.length - head &&
+    tail < after.length - head &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  ) {
+    tail += 1;
+  }
+  const middleBefore = before.slice(head, before.length - tail);
+  const middleAfter = after.slice(head, after.length - tail);
+  const middle =
+    middleBefore.length + middleAfter.length > MAX_MYERS_LINES
+      ? [
+          ...middleBefore.map((value): Change => ({ type: 'delete', value })),
+          ...middleAfter.map((value): Change => ({ type: 'insert', value })),
+        ]
+      : editScript(middleBefore, middleAfter);
+  const equal = (value: string): Change => ({ type: 'equal', value });
+  return [...before.slice(0, head).map(equal), ...middle, ...before.slice(before.length - tail).map(equal)];
+};
+
 const toRows = (changes: Change[]): DiffRow[] => {
   const rows: DiffRow[] = [];
   let fromLine = 1;
@@ -138,7 +168,7 @@ export const unifiedDiff = (
   if (from.length === to.length && from.every((line, index) => line === to[index])) {
     return { diff: '', added: 0, removed: 0, truncated: false, nextFromLine: null };
   }
-  const rows = toRows(editScript(from, to));
+  const rows = toRows(boundedEditScript(from, to));
   const added = rows.filter((row) => row.sign === '+').length;
   const removed = rows.filter((row) => row.sign === '-').length;
   const lines = ['--- from', '+++ to'];
