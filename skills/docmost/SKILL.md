@@ -32,5 +32,48 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 - After publishing: re-read every touched page and compare with the source; report differences.
 - Ask the user before `delete_page` (moves to trash), `delete_comment` or `delete_attachment` (permanent), moving pages between spaces, or space edits.
 
+## Documentation standards
+Goal: every page is findable, current and owned. Search before creating; update an existing page rather than add a duplicate.
+
+### Structure
+- Space = team or area. Few root pages, one per area; nest at most 4 levels.
+- Every parent page is an index: one-line purpose, then a list of its children, each a link with one line on what it holds. Keep it current when adding or moving a child.
+- Order siblings on purpose (`beforePageId` / `afterPageId`): index or overview first, then by reading order, archive last.
+- Titles: specific, sentence case, no "New" or "Draft". Dated records (meeting notes, incidents) start with YYYY-MM-DD.
+- Labels for type and state, lowercase with hyphens: `decision`, `runbook`, `how-to`, `reference`, `meeting-notes`, `draft`, `deprecated`. Find them with `find_pages` `label`.
+
+### Page anatomy
+- Open with an info callout: what the page is for, owner (`@[Full Name]`), status, last reviewed date.
+- Body headings start at `##` (the title is the H1). Docmost builds the table of contents from headings, so make them descriptive.
+- Short paragraphs; lists for steps; tables for comparisons; warning or danger callouts for risks; toggles for long detail most readers skip.
+- Link, don't copy: link the source page instead of repeating it. Content that must appear on several pages belongs in a synced block (created in the editor).
+- Diagrams: Mermaid code blocks for flows written from text; Draw.io or Excalidraw for hand-drawn ones (created in the editor).
+- Files and images: `upload_attachment`; describe every image in the text around it.
+
+### Page types
+- Decision: context, options considered, decision, consequences, date, decided by. Never rewrite a past decision; add a new one that supersedes it and link both ways.
+- How-to or runbook: goal, prerequisites, numbered steps, how to verify, rollback.
+- Reference: tables and lists, no narrative.
+- Meeting notes: date, attendees, decisions, actions with owner and due date.
+
+### Reviews with comments
+- Review on the page, not in chat: one inline comment per issue, anchored with `quote` on the exact words; propose the new wording; mention the owner.
+- Overall verdict as one page-level comment.
+- The author answers in the thread, fixes the text, then resolves (`update_comment` `resolved`). Only the reviewer reopens.
+- A page is not final while it has open threads; `list_comments` shows them.
+- To show what changed since the last review: `list_page_history` and `get_page` with `historyId`.
+
+### Maintenance
+- Update "last reviewed" whenever you confirm a page is still right.
+- Outdated: add the `deprecated` label and a danger callout linking the replacement. Do not delete without the owner.
+- After moving or renaming pages, fix the indexes and links that point to them (`list_page_links`).
+
+### Markdown the MCP writes
+- Callouts: `:::info`, `:::success`, `:::warning`, `:::danger`, closed by `:::`.
+- Toggles: `<details>` with a `<summary>` line.
+- Math: `$inline$`, `$$` blocks. Mermaid: a fenced code block with language `mermaid`.
+- A section edit (`update_page` with `heading`) cannot write tables, images, callouts or HTML: use `replace_page_text`, or `update_page` without `heading`.
+- Draw.io and Excalidraw diagrams, synced blocks and the space home page are set in the Docmost editor. Page icons: `update_page` `icon`.
+
 ## Not available (Community)
 No official `/mcp` endpoint, page verification, templates, bases, or DOCX/PDF import and export. No notifications tool. Do not promise them.
