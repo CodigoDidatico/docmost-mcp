@@ -555,7 +555,7 @@ const createServer = (): McpServer => {
     {
       instructions: readOnly
         ? 'Read-only Docmost wiki access: the tools that change Docmost are turned off. Every page argument accepts a page id, slug id or page URL.'
-        : 'Docmost wiki access. Every page argument accepts a page id, slug id or page URL. Read a page with get_page before changing it. For small changes use replace_page_text with text copied exactly from get_page output. To rewrite, add to or remove the part of a page under one heading, use update_page with heading. For whole-body rewrites use update_page with operation replace and pass the updatedAt from your read as expectedUpdatedAt. To undo changes, find the revision with list_page_history and pass its historyId to restore_page. Markdown bodies must not repeat the page title as a leading # heading. To comment on a sentence, pass create_comment a quote copied from get_page.',
+        : 'Docmost wiki access. Every page argument accepts a page id, slug id or page URL. Read a page with get_page before changing it. For small changes use replace_page_text with text copied exactly from get_page output. To rewrite, add to or remove the part of a page under one heading, use update_page with heading. For whole-body rewrites use update_page with operation replace and pass the updatedAt from your read as expectedUpdatedAt. To undo changes, find the revision with list_page_history and pass its historyId to restore_page. Markdown bodies must not repeat the page title as a leading # heading. In page Markdown and comments, @[Full Name] mentions one member. To comment on a sentence, pass create_comment a quote copied from get_page.',
     },
   );
   if (readOnly) {
@@ -609,7 +609,7 @@ const createServer = (): McpServer => {
     {
       title: 'List Docmost workspace members',
       description:
-        "Lists the workspace's active members with their names, emails and roles, sorted by name and paged by cursor, for finding the exact name an @[Full Name] mention in a comment needs.",
+        "Lists the workspace's active members with their names, emails and roles, sorted by name and paged by cursor, for finding the exact name an @[Full Name] mention in a page or a comment needs.",
       inputSchema: {
         query: z.string().min(1).optional().describe('Only members whose name or email contains this text.'),
         limit: listLimitSchema,
@@ -954,7 +954,11 @@ const createServer = (): McpServer => {
         'Creates a page from Markdown at the root of a space or under a parent page, and returns its id and URL; titles need not be unique, so an existing page with the same title is left alone. beforePageId or afterPageId places it next to that sibling instead of at the end.',
       inputSchema: {
         title: z.string().min(1).describe('Page title.'),
-        markdown: z.string().describe('Page body in Markdown; do not repeat the title as a leading # heading.'),
+        markdown: z
+          .string()
+          .describe(
+            'Page body in Markdown; do not repeat the title as a leading # heading. @[Full Name] mentions the one member with that name.',
+          ),
         spaceId: z.string().optional().describe('Space id from get_workspace; optional when parentPageId is given.'),
         parentPageId: pageReferenceSchema
           .optional()
@@ -986,7 +990,7 @@ const createServer = (): McpServer => {
     {
       title: 'Update a Docmost page',
       description:
-        'Writes Markdown to a page, replacing, appending to or prepending to the whole body or, with heading, only the part under that heading, which can also be deleted, and can rename the page, change its icon, or in a call of their own add and remove labels; a whole-body replace is refused on pages holding content Markdown cannot carry, such as mentions or comments.',
+        'Writes Markdown to a page, replacing, appending to or prepending to the whole body or, with heading, only the part under that heading, which can also be deleted, and can rename the page, change its icon, or in a call of their own add and remove labels. @[Full Name] mentions the one member with that name. A whole-body replace is refused on pages holding content Markdown cannot carry, such as comments or mentions of pages.',
       inputSchema: {
         pageId: pageReferenceSchema,
         markdown: z
@@ -994,7 +998,7 @@ const createServer = (): McpServer => {
           .min(1)
           .optional()
           .describe(
-            'New Markdown content; omit to change only the title or icon. Under a heading it may hold headings, paragraphs, lists, task lists, code blocks, quotes and rules, with bold, italic, strikethrough, code and links.',
+            'New Markdown content; omit to change only the title or icon. @[Full Name] mentions the one member with that name. Under a heading it may hold headings, paragraphs, lists, task lists, code blocks, quotes and rules, with bold, italic, strikethrough, code and links.',
           ),
         operation: z
           .enum(['replace', 'append', 'prepend', 'delete'])
@@ -1085,7 +1089,7 @@ const createServer = (): McpServer => {
     {
       title: 'Replace text in a Docmost page',
       description:
-        'Replaces an exact piece of text in a page, changing plain text in the live document so it merges with anyone editing and keeps comments, mentions and formatting, with Docmost saving it within 45 seconds, and rewriting the whole body from Markdown only when the change needs Markdown.',
+        'Replaces an exact piece of text in a page, changing plain text in the live document so it merges with anyone editing and keeps comments, mentions and formatting, with Docmost saving it within 45 seconds, and rewriting the whole body from Markdown only when the change needs Markdown. The replacement may contain @[Full Name] mentions.',
       inputSchema: {
         pageId: pageReferenceSchema,
         oldText: z

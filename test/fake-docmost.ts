@@ -1,8 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createRequire } from 'node:module';
 import { basename, extname } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { Server } from '@hocuspocus/server';
 import * as Y from 'yjs';
+
+const editorToMarkdown = createRequire(import.meta.url)('../build/docmost.js').editorToMarkdown as (
+  document: EditorNode,
+) => string;
 
 export type EditorMark = { type: string; attrs?: Record<string, unknown> };
 
@@ -553,7 +558,15 @@ export const startFakeDocmost = async (
     }
     saveLive(page);
     if (body.format === 'json' && isEditorNode(body.content)) {
-      page.json = body.content;
+      const added = body.content.type === 'doc' ? (body.content.content ?? []) : [body.content];
+      const existing = page.json?.content ?? [];
+      if (body.operation === 'append' || body.operation === 'prepend') {
+        const isAppend = body.operation === 'append';
+        page.json = doc(...(isAppend ? [...existing, ...added] : [...added, ...existing]));
+      } else {
+        page.json = body.content.type === 'doc' ? body.content : doc(...added);
+      }
+      page.markdown = editorToMarkdown(page.json);
     } else if (typeof body.content === 'string') {
       const added = paragraphsFrom(body.content);
       const existing = page.json?.content ?? [];
@@ -814,6 +827,10 @@ export const startFakeDocmost = async (
         parentPageId: typeof body.parentPageId === 'string' ? body.parentPageId : null,
         markdown: typeof body.content === 'string' ? body.content : '',
       });
+      if (body.format === 'json' && isEditorNode(body.content)) {
+        page.json = body.content.type === 'doc' ? body.content : doc(body.content);
+        page.markdown = editorToMarkdown(page.json);
+      }
       touch(page);
       pages.push(page);
       send(response, 200, { data: pageInfo(page, body.format) });

@@ -385,13 +385,48 @@ const MARKDOWN_SAFE_NODES = new Set([
 
 const MARKDOWN_SAFE_MARKS = new Set(['bold', 'italic', 'strike', 'code', 'link']);
 
+const mentionLabel = (node: EditorNode): string => (typeof node.attrs?.label === 'string' ? node.attrs.label : '');
+
+const bracketSafeLabel = (label: string): boolean =>
+  label !== '' && !label.includes('[') && !label.includes(']') && !label.includes('\n') && !label.includes('\r');
+
+// A user mention with an id and a label that fits @[Full Name] survives a Markdown rewrite.
+const isCarriedUserMention = (node: EditorNode): boolean =>
+  node.type === 'mention' &&
+  node.attrs?.entityType === 'user' &&
+  typeof node.attrs.entityId === 'string' &&
+  node.attrs.entityId !== '' &&
+  bracketSafeLabel(mentionLabel(node));
+
+const renderedUserMention = (node: EditorNode): string | undefined => {
+  if (node.type !== 'mention' || node.attrs?.entityType !== 'user') {
+    return undefined;
+  }
+  const label = mentionLabel(node);
+  return bracketSafeLabel(label) ? `@[${label}]` : undefined;
+};
+
+const carriedMentionLabels = (node: EditorNode): string[] => {
+  if (node.type === 'codeBlock') {
+    return [];
+  }
+  const rendered = renderedUserMention(node);
+  return rendered !== undefined && isCarriedUserMention(node)
+    ? [mentionLabel(node)]
+    : (node.content ?? []).flatMap(carriedMentionLabels);
+};
+
 const isMergedCell = (node: EditorNode): boolean =>
   [node.attrs?.colspan, node.attrs?.rowspan].some((span) => typeof span === 'number' && span > 1);
 
 export const findMarkdownLossyContent = (root: EditorNode): string[] => {
   const lossyContent = new Set<string>();
   const visit = (node: EditorNode) => {
-    if (!MARKDOWN_SAFE_NODES.has(node.type)) {
+    if (node.type === 'mention') {
+      if (!isCarriedUserMention(node)) {
+        lossyContent.add('mention');
+      }
+    } else if (!MARKDOWN_SAFE_NODES.has(node.type)) {
       lossyContent.add(node.type);
     }
     if (isMergedCell(node)) {
@@ -629,8 +664,164 @@ export const editInPlace = (
 
 const MENTION_PATTERN = /@\[([^\]\n]+)\]/g;
 const MENTION_SEARCH_LIMIT = 100;
+const MENTION_SENTINEL_START = '\uE000';
+const MENTION_SENTINEL_END = '\uE001';
+
+type Member = { id: string; name: string };
+
+type MentionContext = { members: Map<string, Member>; creatorId?: string };
 
 const normalizeName = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const mentionNode = (member: Member, creatorId?: string): EditorNode => ({
+  type: 'mention',
+  attrs: {
+    id: randomUUID(),
+    label: member.name,
+    entityType: 'user',
+    entityId: member.id,
+    ...(creatorId === undefined ? {} : { creatorId }),
+  },
+});
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const mapMarkdownLines = (markdown: string, mapLine: (line: string, fenced: boolean) => string): string => {
+  const lines = markdown.replaceAll('\r\n', '\n').split('\n');
+  let fence: string | undefined;
+  return lines
+    .map((line) => {
+      if (fence !== undefined) {
+        const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+        const mapped = mapLine(line, true);
+        if (closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length) {
+          fence = undefined;
+        }
+        return mapped;
+      }
+      const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (opening !== undefined && /^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$/.test(line)) {
+        fence = opening;
+        return mapLine(line, true);
+      }
+      return mapLine(line, false);
+    })
+    .join('\n');
+};
+
+const maskInlineCode = (line: string): string => line.replace(/`+[^`]*`+/g, (span) => span.replaceAll('@[', '  '));
+
+// Code is not a mention, so a name written inside it is not looked up and is not turned into one.
+const mentionableText = (markdown: string): string =>
+  mapMarkdownLines(markdown, (line, fenced) => (fenced ? line.replaceAll('@[', '  ') : maskInlineCode(line)));
+
+const replaceProseMentions = (line: string, replace: (name: string) => string | undefined): string => {
+  const parts = line.split(/(`+[^`]*`+)/);
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) {
+        return part;
+      }
+      return part.replace(/@\[([^\]\n]+)\]/g, (raw, name: string) => replace(name) ?? raw);
+    })
+    .join('');
+};
+
+const sentinelMarkdown = (markdown: string, members: Map<string, Member>): string =>
+  mapMarkdownLines(markdown, (line, fenced) =>
+    fenced
+      ? line
+      : replaceProseMentions(line, (name) => {
+          const member = members.get(normalizeName(name));
+          return member === undefined
+            ? undefined
+            : `${MENTION_SENTINEL_START}${normalizeName(name)}${MENTION_SENTINEL_END}`;
+        }),
+  );
+
+const applyMentionSyntax = (markdown: string, labels: string[]): string => {
+  const pending = [...labels];
+  return mapMarkdownLines(markdown, (line, fenced) => {
+    if (fenced || pending.length === 0) {
+      return line;
+    }
+    const parts = line.split(/(`+[^`]*`+)/);
+    return parts
+      .map((part, index) => {
+        if (index % 2 === 1 || pending.length === 0) {
+          return part;
+        }
+        let text = part;
+        let cursor = 0;
+        while (pending.length > 0) {
+          const label = pending[0] ?? '';
+          const pattern = new RegExp(`(?<![\\w@.])@${escapeRegExp(label)}(?![\\w@])`, 'g');
+          pattern.lastIndex = cursor;
+          const match = pattern.exec(text);
+          if (match === null) {
+            break;
+          }
+          const replacement = `@[${label}]`;
+          text = `${text.slice(0, match.index)}${replacement}${text.slice(match.index + match[0].length)}`;
+          cursor = match.index + replacement.length;
+          pending.shift();
+        }
+        return text;
+      })
+      .join('');
+  });
+};
+
+const spliceMentionText = (
+  node: EditorNode,
+  members: Map<string, Member>,
+  creatorId: string | undefined,
+): EditorNode[] => {
+  const value = node.text ?? '';
+  if (!value.includes(MENTION_SENTINEL_START)) {
+    return [node];
+  }
+  const nodes: EditorNode[] = [];
+  let consumed = 0;
+  let start = value.indexOf(MENTION_SENTINEL_START);
+  while (start !== -1) {
+    const end = value.indexOf(MENTION_SENTINEL_END, start + 1);
+    if (end === -1) {
+      break;
+    }
+    const member = members.get(value.slice(start + 1, end));
+    if (member !== undefined) {
+      if (start > consumed) {
+        nodes.push({ ...node, text: value.slice(consumed, start) });
+      }
+      nodes.push(mentionNode(member, creatorId));
+      consumed = end + 1;
+    }
+    start = value.indexOf(MENTION_SENTINEL_START, end + 1);
+  }
+  if (consumed === 0) {
+    return [node];
+  }
+  if (consumed < value.length) {
+    nodes.push({ ...node, text: value.slice(consumed) });
+  }
+  return nodes.filter((child) => child.type !== 'text' || (child.text ?? '') !== '');
+};
+
+const spliceMentions = (node: EditorNode, members: Map<string, Member>, creatorId: string | undefined): EditorNode => {
+  if (node.type === 'codeBlock' || node.content === undefined) {
+    return node;
+  }
+  const content = node.content.flatMap((child) => {
+    const coded = (child.marks ?? []).some((mark) => mark.type === 'code');
+    if (child.type === 'text' && !coded) {
+      return spliceMentionText(child, members, creatorId);
+    }
+    return [spliceMentions(child, members, creatorId)];
+  });
+  const { content: _content, ...rest } = node;
+  return { ...rest, ...(content.length > 0 ? { content } : {}) };
+};
 
 const parseCommentContent = (content: unknown): EditorNode | undefined => {
   let value = content;
@@ -690,6 +881,10 @@ const inlineMarkdown = (nodes: EditorNode[]): string =>
     .map((node) => {
       if (node.type === 'hardBreak') {
         return '  \n';
+      }
+      const mention = renderedUserMention(node);
+      if (mention !== undefined) {
+        return mention;
       }
       if (node.type === 'mention') {
         return inlineText(node, true);
@@ -816,8 +1011,10 @@ const blocksToMarkdown = (nodes: EditorNode[]): string =>
 
 export const editorToMarkdown = (document: EditorNode): string => blocksToMarkdown(document.content ?? []);
 
+class UnsupportedMarkdownError extends Error {}
+
 const unsupportedMarkdown = (construct: string) =>
-  new Error(
+  new UnsupportedMarkdownError(
     `Refused: a section edit can't write ${construct}; use replace_page_text, or update_page without heading, for that content. Nothing changed.`,
   );
 
@@ -894,7 +1091,7 @@ const EMPHASIS: [string, string][] = [
   ['_', 'italic'],
 ];
 
-const parseInline = (text: string, marks: EditorMark[] = []): EditorNode[] => {
+const parseInline = (text: string, marks: EditorMark[] = [], mentions?: MentionContext): EditorNode[] => {
   const nodes: EditorNode[] = [];
   let buffer = '';
   const flush = () => {
@@ -941,6 +1138,16 @@ const parseInline = (text: string, marks: EditorMark[] = []): EditorNode[] => {
       index += run.length;
       continue;
     }
+    if (character === '@' && next === '[' && mentions !== undefined) {
+      const labelEnd = closingBracket(text, index + 2);
+      const member = labelEnd === -1 ? undefined : mentions.members.get(normalizeName(text.slice(index + 2, labelEnd)));
+      if (member !== undefined && labelEnd !== -1) {
+        flush();
+        nodes.push(mentionNode(member, mentions.creatorId));
+        index = labelEnd + 1;
+        continue;
+      }
+    }
     if (character === '!' && next === '[') {
       throw unsupportedMarkdown('images');
     }
@@ -950,7 +1157,11 @@ const parseInline = (text: string, marks: EditorMark[] = []): EditorNode[] => {
       if (target?.[1] !== undefined) {
         flush();
         nodes.push(
-          ...parseInline(text.slice(index + 1, labelEnd), [...marks, { type: 'link', attrs: { href: target[1] } }]),
+          ...parseInline(
+            text.slice(index + 1, labelEnd),
+            [...marks, { type: 'link', attrs: { href: target[1] } }],
+            mentions,
+          ),
         );
         index = labelEnd + 1 + target[0].length;
         continue;
@@ -976,7 +1187,9 @@ const parseInline = (text: string, marks: EditorMark[] = []): EditorNode[] => {
       const close = closingDelimiter(text, delimiter, index + delimiter.length);
       if (close !== -1) {
         flush();
-        nodes.push(...parseInline(text.slice(index + delimiter.length, close), [...marks, { type: markType }]));
+        nodes.push(
+          ...parseInline(text.slice(index + delimiter.length, close), [...marks, { type: markType }], mentions),
+        );
         index = close + delimiter.length;
         continue;
       }
@@ -996,8 +1209,13 @@ const parseInline = (text: string, marks: EditorMark[] = []): EditorNode[] => {
   }, []);
 };
 
-const textBlock = (type: string, text: string, attrs?: Record<string, unknown>): EditorNode => {
-  const content = parseInline(text.trim());
+const textBlock = (
+  type: string,
+  text: string,
+  attrs?: Record<string, unknown>,
+  mentions?: MentionContext,
+): EditorNode => {
+  const content = parseInline(text.trim(), [], mentions);
   return { type, ...(attrs ? { attrs } : {}), ...(content.length > 0 ? { content } : {}) };
 };
 
@@ -1024,7 +1242,7 @@ const refuseUnsupportedLine = (line: string, nextLine: string | undefined) => {
   }
 };
 
-const parseList = (lines: string[], start: number): [EditorNode, number] => {
+const parseList = (lines: string[], start: number, mentions?: MentionContext): [EditorNode, number] => {
   const first = LIST_LINE.exec(lines[start] ?? '');
   const indent = first?.[1]?.length ?? 0;
   const ordered = /\d/.test(first?.[2] ?? '');
@@ -1060,7 +1278,7 @@ const parseList = (lines: string[], start: number): [EditorNode, number] => {
     if (task !== null) {
       itemLines[0] = task[2] ?? '';
     }
-    const body = parseBlocks(itemLines);
+    const body = parseBlocks(itemLines, mentions);
     items.push({
       type: isTaskList ? 'taskItem' : 'listItem',
       ...(isTaskList ? { attrs: { checked: task?.[1] === 'x' || task?.[1] === 'X' } } : {}),
@@ -1078,7 +1296,7 @@ const parseList = (lines: string[], start: number): [EditorNode, number] => {
   ];
 };
 
-const parseBlocks = (lines: string[]): EditorNode[] => {
+const parseBlocks = (lines: string[], mentions?: MentionContext): EditorNode[] => {
   const blocks: EditorNode[] = [];
   let index = 0;
   while (index < lines.length) {
@@ -1112,7 +1330,7 @@ const parseBlocks = (lines: string[]): EditorNode[] => {
     }
     const heading = HEADING_LINE.exec(line);
     if (heading?.[1] !== undefined) {
-      blocks.push(textBlock('heading', heading[2] ?? '', { level: heading[1].length }));
+      blocks.push(textBlock('heading', heading[2] ?? '', { level: heading[1].length }, mentions));
       index += 1;
       continue;
     }
@@ -1127,11 +1345,11 @@ const parseBlocks = (lines: string[]): EditorNode[] => {
         quoted.push(QUOTE_LINE.exec(lines[index] ?? '')?.[1] ?? '');
         index += 1;
       }
-      blocks.push({ type: 'blockquote', content: parseBlocks(quoted) });
+      blocks.push({ type: 'blockquote', content: parseBlocks(quoted, mentions) });
       continue;
     }
     if (LIST_LINE.test(line)) {
-      const [list, nextIndex] = parseList(lines, index);
+      const [list, nextIndex] = parseList(lines, index, mentions);
       blocks.push(list);
       index = nextIndex;
       continue;
@@ -1143,7 +1361,7 @@ const parseBlocks = (lines: string[]): EditorNode[] => {
       paragraph.push((lines[index] ?? '').trimStart());
       index += 1;
     }
-    blocks.push(textBlock('paragraph', paragraph.join('\n')));
+    blocks.push(textBlock('paragraph', paragraph.join('\n'), undefined, mentions));
   }
   return blocks;
 };
@@ -1165,7 +1383,7 @@ export const findSectionBlocks = (document: EditorNode, heading: string) => {
           {
             block,
             level: headingLevel(block),
-            text: (block.content ?? []).map((child) => inlineText(child, true)).join(''),
+            text: (block.content ?? []).map((child) => renderedUserMention(child) ?? inlineText(child, true)).join(''),
           },
         ]
       : [],
@@ -1190,10 +1408,8 @@ export const findSectionBlocks = (document: EditorNode, heading: string) => {
   return { heading: match.block, text: match.text, body: blocks.slice(start + 1, next === -1 ? blocks.length : next) };
 };
 
-export const markdownToBlocks = (markdown: string): EditorNode[] =>
-  parseBlocks(markdown.replaceAll('\r\n', '\n').split('\n'));
-
-type Member = { id: string; name: string };
+export const markdownToBlocks = (markdown: string, mentions?: MentionContext): EditorNode[] =>
+  parseBlocks(markdown.replaceAll('\r\n', '\n').split('\n'), mentions);
 
 const commentLine = (line: string, members: Map<string, Member>): EditorNode[] => {
   const nodes: EditorNode[] = [];
@@ -1206,10 +1422,7 @@ const commentLine = (line: string, members: Map<string, Member>): EditorNode[] =
     if (match.index > consumed) {
       nodes.push({ type: 'text', text: line.slice(consumed, match.index) });
     }
-    nodes.push({
-      type: 'mention',
-      attrs: { id: randomUUID(), label: member.name, entityType: 'user', entityId: member.id },
-    });
+    nodes.push(mentionNode(member));
     consumed = match.index + match[0].length;
   }
   if (consumed < line.length) {
@@ -1712,8 +1925,17 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return result.items;
   };
 
-  const getPage = async (pageId: string): Promise<DocmostPage> =>
-    toPage(await post('/pages/info', { pageId: normalizePageReference(pageId), format: 'markdown' }, pageSchema));
+  const getPage = async (pageId: string): Promise<DocmostPage> => {
+    const page = toPage(
+      await post('/pages/info', { pageId: normalizePageReference(pageId), format: 'markdown' }, pageSchema),
+    );
+    if (!page.markdown.includes('@')) {
+      return page;
+    }
+    const editor = await post('/pages/info', { pageId: page.id }, editorPageSchema);
+    const labels = editor.content ? carriedMentionLabels(editor.content) : [];
+    return labels.length === 0 ? page : { ...page, markdown: applyMentionSyntax(page.markdown, labels) };
+  };
 
   const listPageHistory = (pageReference: string, limit: number, cursor?: string) =>
     fetchCursorPage('/pages/history', { pageId: normalizePageReference(pageReference) }, revisionSchema, limit, cursor);
@@ -1932,6 +2154,52 @@ export const createDocmostClient = (config: DocmostConfig) => {
     }
   };
 
+  let accountId: Promise<string> | undefined;
+  const currentAccountId = (): Promise<string> => {
+    accountId ??= getCurrentUser().then((current) => current.user.id);
+    return accountId;
+  };
+
+  const mentionContext = async (markdown: string, refused: string): Promise<MentionContext | undefined> => {
+    const members = await findMembers(mentionableText(markdown), refused);
+    return members.size === 0 ? undefined : { members, creatorId: await currentAccountId() };
+  };
+
+  const preparePageContent = async (
+    markdown: string,
+    refused: string,
+  ): Promise<{ content: string | EditorNode; format: 'markdown' | 'json'; splice?: Map<string, Member> }> => {
+    const context = await mentionContext(markdown, refused);
+    if (context === undefined) {
+      return { content: markdown, format: 'markdown' };
+    }
+    try {
+      return { content: { type: 'doc', content: markdownToBlocks(markdown, context) }, format: 'json' };
+    } catch (error) {
+      if (!(error instanceof UnsupportedMarkdownError)) {
+        throw error;
+      }
+      // Docmost's own Markdown parser keeps tables, images and callouts; the sentinels become mention nodes after.
+      return { content: sentinelMarkdown(markdown, context.members), format: 'markdown', splice: context.members };
+    }
+  };
+
+  const materializeMentions = async (pageId: string, members: Map<string, Member>): Promise<DocmostPage> => {
+    const editor = await post('/pages/info', { pageId }, editorPageSchema);
+    return toPage(
+      await post(
+        '/pages/update',
+        {
+          pageId,
+          content: spliceMentions(editor.content ?? { type: 'doc' }, members, await currentAccountId()),
+          operation: 'replace',
+          format: 'json',
+        },
+        pageSchema,
+      ),
+    );
+  };
+
   const createPage = async (input: CreatePageInput): Promise<DocmostPage & { placementFailed?: string }> => {
     let { spaceId, parentPageId } = input;
     if (parentPageId) {
@@ -1955,13 +2223,22 @@ export const createDocmostClient = (config: DocmostConfig) => {
       placement === undefined
         ? undefined
         : await siblingPosition(parentPageId === undefined ? { spaceId } : { parentPageId }, undefined, placement);
-    const page = toPage(
+    const prepared = await preparePageContent(input.markdown, 'Nothing was created.');
+    const created = toPage(
       await post(
         '/pages/create',
-        { spaceId, parentPageId, title: input.title, icon: input.icon, content: input.markdown, format: 'markdown' },
+        {
+          spaceId,
+          parentPageId,
+          title: input.title,
+          icon: input.icon,
+          content: prepared.content,
+          format: prepared.format,
+        },
         pageSchema,
       ),
     );
+    const page = prepared.splice === undefined ? created : await materializeMentions(created.id, prepared.splice);
     if (position === undefined) {
       return page;
     }
@@ -2064,15 +2341,31 @@ export const createDocmostClient = (config: DocmostConfig) => {
         }
       }
     }
-    const contentFields =
-      input.markdown === undefined ? {} : { content: input.markdown, operation: input.operation, format: 'markdown' };
-    return toPage(
+    if (input.markdown === undefined) {
+      return toPage(
+        await post(
+          '/pages/update',
+          { pageId: normalizePageReference(input.pageId), title: input.title, icon: input.icon },
+          pageSchema,
+        ),
+      );
+    }
+    const prepared = await preparePageContent(input.markdown, 'Nothing changed.');
+    const page = toPage(
       await post(
         '/pages/update',
-        { pageId: normalizePageReference(input.pageId), title: input.title, icon: input.icon, ...contentFields },
+        {
+          pageId: normalizePageReference(input.pageId),
+          title: input.title,
+          icon: input.icon,
+          content: prepared.content,
+          operation: input.operation,
+          format: prepared.format,
+        },
         pageSchema,
       ),
     );
+    return prepared.splice === undefined ? page : materializeMentions(page.id, prepared.splice);
   };
 
   const editPage = async (input: EditPageInput): Promise<EditPageResult> => {
@@ -2097,7 +2390,9 @@ export const createDocmostClient = (config: DocmostConfig) => {
 
   const editSection = async (input: EditSectionInput) => {
     const expectedTime = parseExpectedUpdatedAt(input.expectedUpdatedAt);
-    const newBlocks = input.operation === 'delete' ? [] : markdownToBlocks(input.markdown ?? '');
+    const mentions =
+      input.operation === 'delete' ? undefined : await mentionContext(input.markdown ?? '', 'Nothing changed.');
+    const newBlocks = input.operation === 'delete' ? [] : markdownToBlocks(input.markdown ?? '', mentions);
     if (input.operation !== 'delete' && newBlocks.length === 0) {
       throw new DocmostError('markdown has no content to write. Nothing changed.');
     }
@@ -2240,17 +2535,19 @@ export const createDocmostClient = (config: DocmostConfig) => {
     const latestPage = await post('/pages/info', { pageId: editorPage.id }, editorPageSchema);
     refuseLossyRewrite(latestPage, inPlaceReason);
     refuseUnsavedTyping(live, latestPage);
-    const page = toPage(
+    const prepared = await preparePageContent(bodyParts.join(newText), 'Nothing changed.');
+    const written = toPage(
       await post(
         '/pages/update',
-        { pageId: editorPage.id, content: bodyParts.join(newText), operation: 'replace', format: 'markdown' },
+        { pageId: editorPage.id, content: prepared.content, operation: 'replace', format: prepared.format },
         pageSchema,
       ),
     );
+    const page = prepared.splice === undefined ? written : await materializeMentions(editorPage.id, prepared.splice);
     return { page, replacements, editedInPlace: false };
   };
 
-  const findMembers = async (text: string): Promise<Map<string, Member>> => {
+  const findMembers = async (text: string, refused: string): Promise<Map<string, Member>> => {
     const names = [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => (match[1] ?? '').trim()))];
     const members = new Map<string, Member>();
     for (const name of names) {
@@ -2262,7 +2559,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
       const exactMatches = users.filter((user) => normalizeName(user.name ?? '') === normalizeName(name));
       if (exactMatches.length === 1 && users.length >= MENTION_SEARCH_LIMIT) {
         throw new DocmostError(
-          `Refused: at least ${MENTION_SEARCH_LIMIT} members match "${name}", so the mention can't be confirmed as unique. Nothing was posted.`,
+          `Refused: at least ${MENTION_SEARCH_LIMIT} members match "${name}", so the mention can't be confirmed as unique. ${refused}`,
         );
       }
       const [member] = exactMatches;
@@ -2270,8 +2567,8 @@ export const createDocmostClient = (config: DocmostConfig) => {
         const closest = users.flatMap((user) => (user.name ? [user.name] : [])).slice(0, 5);
         throw new DocmostError(
           exactMatches.length === 0
-            ? `Refused: no member is named "${name}"${closest.length > 0 ? `; closest: ${closest.join(', ')}` : ''}. Nothing was posted.`
-            : `Refused: ${exactMatches.length} members are named "${name}", so the mention is ambiguous. Nothing was posted.`,
+            ? `Refused: no member is named "${name}"${closest.length > 0 ? `; closest: ${closest.join(', ')}` : ''}. ${refused}`
+            : `Refused: ${exactMatches.length} members are named "${name}", so the mention is ambiguous. ${refused}`,
         );
       }
       members.set(normalizeName(name), { id: member.id, name: member.name ?? name });
@@ -2280,7 +2577,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
   };
 
   const buildCommentContent = async (text: string): Promise<string> => {
-    const content = commentContent(text, await findMembers(text));
+    const content = commentContent(text, await findMembers(text, 'Nothing was posted.'));
     if ((content.content ?? []).length === 0) {
       throw new DocmostError('Refused: the comment text is empty. Nothing was posted.');
     }

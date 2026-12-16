@@ -22,7 +22,7 @@ That is all Claude Code needs; config for Claude Desktop, Cursor and VS Code is 
 Docmost's official MCP server and API keys are part of its paid Enterprise edition. This server needs neither. It logs in with a normal Docmost account and calls the same API the Docmost web app uses. Since Docmost v0.70 that API accepts and returns Markdown, and the server converts it to and from its editor format.
 
 - **Markdown in and out**: pages come back as Markdown and are written from Markdown.
-- **Safe edits**: an optional stale-write check stops a replace from overwriting someone else's newer change, and rewrites that would delete comments, mentions or diagrams are refused.
+- **Safe edits**: an optional stale-write check stops a replace from overwriting someone else's newer change, and rewrites that would delete comments, page mentions or diagrams are refused. Member mentions written as `@[Full Name]` are kept.
 - **Live collaboration**: text edits are made in the live document, the way Docmost's own editor makes them, so they merge with whatever people with the page open are typing.
 - **Any page reference**: a page id, slug id or the URL copied from the browser.
 
@@ -68,7 +68,7 @@ Pass the `updatedAt` from `get_page` as `expectedUpdatedAt` to `update_page`, an
 
 When `oldText` and `newText` are plain text and each match sits inside one paragraph, heading or code block, `replace_page_text` changes just that text in the page's live document, over Docmost's collaboration websocket, the same connection Docmost's editor uses. The change merges with what anyone with the page open is typing, and comments, mentions, colours and everything else on the page are kept. The new text takes the formatting of the text it replaces, as typing over a selection does in the editor. Docmost saves the change within 45 seconds, so the result's `updatedAt` is `null`; `editedInPlace` and `liveMerge` say which way the edit went. If the websocket can't be reached within 10 seconds, the edit is written to the saved page instead and `liveMergeSkipped` says why.
 
-Otherwise, for example when the new text has Markdown formatting or the match crosses a line break or a mention, the edit rewrites the whole body from Markdown, as an `update_page` replace does. Content that Markdown cannot carry would be deleted, so the server refuses such a rewrite on any page that holds it: mentions, comments, highlights, coloured or underlined text, drawio and excalidraw diagrams, embeds, attachments, merged table cells, and any block type it does not recognise. Append and prepend only add blocks, so they still work on those pages.
+Otherwise, for example when the new text has Markdown formatting or the match crosses a line break or a mention, the edit rewrites the whole body from Markdown, as an `update_page` replace does. Content that Markdown cannot carry would be deleted, so the server refuses such a rewrite on any page that holds it: mentions of pages, comments, highlights, coloured or underlined text, drawio and excalidraw diagrams, embeds, attachments, merged table cells, and any block type it does not recognise. A member mention is carried: `get_page` shows it as `@[Full Name]`, and writing that back keeps the mention. Append and prepend only add blocks, so they still work on those pages.
 
 A whole-body rewrite can't be merged, so it is refused while someone with the page open has typing that Docmost hasn't saved yet; retry a minute later. Append and prepend are merged by Docmost, so they always go through.
 
@@ -86,7 +86,7 @@ The change is made in the page's live document, like `replace_page_text`, so it 
 
 ### Comments
 
-Comment text is plain text: blank lines start new paragraphs, and `@[Full Name]` mentions the one member with that name, which notifies them. A name that matches no member, or several, refuses the call before anything is posted.
+Comment text is plain text: blank lines start new paragraphs, and `@[Full Name]` mentions the one member with that name, which notifies them. The same `@[Full Name]` in a page body, on `create_page`, `update_page` and a Markdown `replace_page_text`, mentions that member too. A name that matches no member, or several, refuses the call before anything is written. An email address, a bare `@name`, and `@[text]` inside code stay ordinary text. `get_page` renders a member mention as `@[Full Name]`, so reading a page and writing the body back keeps it; mentions of pages stay as their title and still block a whole-body replace.
 
 An inline comment's `quote` must appear exactly once inside one paragraph or heading, without crossing a mention or sitting in a code block or on text that already has a comment. The server finds it in the page's live document and sends its position with the comment, and Docmost adds the highlight, as it does in its own editor. The server then waits up to 5 seconds for the highlight; if it doesn't appear, the comment still exists and the result says `anchored: false`.
 
@@ -205,7 +205,7 @@ Set `DOCMOST_READ_ONLY=true` to offer only the tools that leave Docmost unchange
 ## Limitations
 
 - No tools for permissions.
-- Mentions are looked up through Docmost's people search, 100 people at a time; when 100 or more people match a name, uniqueness can't be confirmed and the mention is refused.
+- Mentions in pages and comments are looked up through Docmost's people search, 100 people at a time; when 100 or more people match a name, uniqueness can't be confirmed and the mention is refused. Whether Docmost notifies the member about a page-body mention written this way needs a check on a live 0.97 or 0.98 server: the mention is a real editor node with `creatorId` set, and Docmost queues that notification when it saves the collaborative document, only for someone who was not already mentioned and is not the author.
 - `delete_comment` checks a thread for replies just before deleting it. A reply posted in the moment between that check and the delete is deleted with the thread, because Docmost's delete can't be made conditional.
 - The HTTP transport is stateless: it keeps no MCP sessions, so it sends no server-initiated notifications and serves no `GET` stream.
 - A `find_pages` search offers a `nextCursor` only when a full page of results came back. Docmost drops pages the account can't open after counting, so a short page can still have more results after it.
