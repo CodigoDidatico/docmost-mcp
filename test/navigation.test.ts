@@ -142,7 +142,7 @@ test('reads a revision as Markdown converted from its editor JSON', async (t) =>
     [
       '## Plan',
       '',
-      'Ship **soon** with [docs](https://example.test/docs), @Test Account and `a_b*c` but 2\\*3\\_4.',
+      'Ship **soon** with [docs](https://example.test/docs), @[Test Account] and `a_b*c` but 2\\*3\\_4.',
       '',
       '- one',
       '  - nested',
