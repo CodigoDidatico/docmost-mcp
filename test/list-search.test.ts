@@ -28,6 +28,47 @@ test('list_pages returns root pages with updatedAt, and the children of a page',
   );
 });
 
+test('list_pages with depth nests the sidebar that many levels and stops at the cap', async (t) => {
+  const { docmost, server } = await startHarness(t, [
+    makePage({ id: 'root' }),
+    makePage({ id: 'child', parentPageId: 'root' }),
+    makePage({ id: 'grand', parentPageId: 'child' }),
+    makePage({ id: 'great', parentPageId: 'grand' }),
+    makePage({ id: 'leaf' }),
+  ]);
+
+  const tree = JSON.parse((await server.call('list_pages', { spaceId: SPACE_ID, depth: 3 })).text);
+  assert.deepEqual(
+    tree.map((page: { id: string; children: { id: string; children: { id: string; hasChildren: boolean }[] }[] }) => ({
+      id: page.id,
+      children: page.children.map((child) => ({
+        id: child.id,
+        children: child.children.map((grand) => ({ id: grand.id, hasChildren: grand.hasChildren })),
+      })),
+    })),
+    [
+      { id: 'root', children: [{ id: 'child', children: [{ id: 'grand', hasChildren: true }] }] },
+      { id: 'leaf', children: [] },
+    ],
+  );
+  assert.equal(tree[0].children[0].children[0].children, undefined);
+  assert.deepEqual(
+    docmost.requests
+      .filter((request) => request.endpoint === '/pages/sidebar-pages')
+      .map((request) => request.body.pageId),
+    [undefined, 'root', 'child'],
+  );
+
+  const capped = await startHarness(t, [...manyPages(1000), makePage({ id: 'hidden', parentPageId: 'p1' })]);
+  const cappedResult = await capped.server.call('list_pages', { spaceId: SPACE_ID, depth: 2 });
+  const [json, note] = cappedResult.text.split('\n\n[');
+  const pages = JSON.parse(json ?? '');
+  assert.equal(pages.length, 1000);
+  assert.deepEqual(pages[0].children, []);
+  assert.equal(pages[0].hasChildren, true);
+  assert.equal(note, 'first 1000 pages only; the rest were not fetched]');
+});
+
 test('list_pages reports updatedAt as null when Docmost does not return it', async (t) => {
   const { server } = await startHarness(t, [makePage({ id: 'root' })], { sidebarWithoutUpdatedAt: true });
 

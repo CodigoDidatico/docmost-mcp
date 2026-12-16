@@ -35,7 +35,7 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 | `list_members` | Lists the workspace's members with names, emails and roles, optionally filtered by name or email |
 | `create_space` | Creates a space with a name and slug; needs a workspace admin |
 | `update_space` | Renames a space or changes its slug or description; needs space admin rights |
-| `list_pages` | Lists the root pages of a space, or the children of a page, with each page's `updatedAt` on Docmost 0.97 and newer |
+| `list_pages` | Lists the root pages of a space, or the children of a page, with each page's `updatedAt` on Docmost 0.97 and newer; `depth` nests the tree that many levels |
 | `find_pages` | Finds pages by full-text `query`, by `label` (Docmost 0.90 and newer) or in a space's trash with `inTrash`; with none of those, lists recently updated pages; optionally within one space, paged by `cursor` |
 | `get_page` | Returns a page as Markdown, 500 lines at a time by default, with its id, space, parent, URL, `updatedAt`, the path of pages above it and, on Docmost 0.90 and newer, its labels; or one heading's `section`; or, with `outline`, only its headings and their line numbers; with `historyId`, reads a saved revision instead |
 | `list_page_history` | Lists a page's saved revisions, newest first, with author, contributors and time |
@@ -60,7 +60,7 @@ Every tool that takes a page accepts a page id, a slug id, or the page URL copie
 
 Every tool except `get_page` publishes an output schema and returns its result as structured content as well as JSON text. `get_page` returns text only, because some clients give the model just the structured half, where a page's Markdown would arrive as one escaped JSON string.
 
-`get_workspace` returns at most 1000 spaces and `list_pages` at most 1000 pages; a longer list comes with a note saying it was cut short.
+`get_workspace` returns at most 1000 spaces and `list_pages` at most 1000 pages; a longer list comes with a note saying it was cut short. `list_pages` with `depth` walks the sidebar one level per request and nests the result, still within that 1000-page cap. The deepest level keeps `hasChildren` and does not include another `children` array.
 
 Pass the `updatedAt` from `get_page` as `expectedUpdatedAt` to `update_page`, and the change is refused if someone changed the page in the meantime. `replace_page_text` reads the current body itself, so it applies on top of other people's changes as long as the text still matches exactly once.
 
