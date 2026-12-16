@@ -400,7 +400,10 @@ const createdPageOutput = pageOutput.extend({
 
 const movedPageOutput = pageOutput.extend({
   subpagesCopied: z.number().optional(),
-  moveFailed: z.string().optional().describe('Set when the copy was made but not moved under the parent page.'),
+  moveFailed: z
+    .string()
+    .optional()
+    .describe('Set when the copy was made but could not be moved under the parent page or placed among its siblings.'),
 });
 
 const deletedPageOutput = pageOutput.extend({ inTrash: z.boolean(), note: z.string().optional() });

@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -1517,56 +1517,13 @@ export const normalizePageReference = (pageReference: string): string => {
   return pageSlug.slice(pageSlug.lastIndexOf('-') + 1);
 };
 
-const BASE_62_DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const POSITION_JITTER_LENGTH = 3;
-
-const integerPartLength = (position: string): number => {
-  const head = position.charCodeAt(0);
-  if (head >= 97 && head <= 122) {
-    return head - 97 + 2;
-  }
-  if (head >= 65 && head <= 90) {
-    return 90 - head + 2;
-  }
-  throw new DocmostError(`Unexpected page position "${position}" from Docmost.`);
-};
-
-const incrementInteger = (integer: string): string | undefined => {
-  const head = integer.charAt(0);
-  const digits = integer.slice(1).split('');
-  for (let index = digits.length - 1; index >= 0; index--) {
-    const next = BASE_62_DIGITS.indexOf(digits[index] ?? '0') + 1;
-    if (next < BASE_62_DIGITS.length) {
-      digits[index] = BASE_62_DIGITS.charAt(next);
-      return head + digits.join('');
-    }
-    digits[index] = '0';
-  }
-  if (head === 'Z') {
-    return 'a0';
-  }
-  if (head === 'z') {
-    return undefined;
-  }
-  const nextHead = String.fromCharCode(head.charCodeAt(0) + 1);
-  if (nextHead > 'a') {
-    digits.push('0');
-  } else {
-    digits.pop();
-  }
-  return nextHead + digits.join('');
-};
-
-// Docmost orders siblings by jittered fractional-index keys of 5 to 12 characters.
 export const positionAfter = (lastPosition: string | undefined): string => {
-  const integer =
-    lastPosition === undefined
-      ? 'a0'
-      : (incrementInteger(lastPosition.slice(0, integerPartLength(lastPosition))) ?? lastPosition);
-  const jitter = Array.from({ length: POSITION_JITTER_LENGTH }, () =>
-    BASE_62_DIGITS.charAt(1 + randomInt(BASE_62_DIGITS.length - 1)),
-  ).join('');
-  return integer + jitter;
+  try {
+    return positionBetween(lastPosition, undefined);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new DocmostError(`Unexpected page position "${lastPosition}" from Docmost (${reason}).`);
+  }
 };
 
 export const createDocmostClient = (config: DocmostConfig) => {

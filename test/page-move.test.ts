@@ -150,6 +150,32 @@ test('creates and moves a page immediately before or after a sibling', async (t)
   assert.equal(docmost.requests.filter((request) => request.endpoint === '/pages/create').length, creates);
 });
 
+test('move_page refuses anchors in the wrong order, the page itself, or the same sibling twice', async (t) => {
+  const { docmost, server } = await startHarness(t, [
+    makePage({ id: 'a', position: 'a0aaa' }),
+    makePage({ id: 'b', position: 'a1aaa' }),
+    makePage({ id: 'c', position: 'a2aaa' }),
+  ]);
+  const moves = () => docmost.requests.filter((request) => request.endpoint === '/pages/move').length;
+  const before = moves();
+
+  const wrongOrder = await server.call('move_page', { pageId: 'c', afterPageId: 'b', beforePageId: 'a' });
+  assert.equal(wrongOrder.isError, true);
+  assert.match(wrongOrder.text, /does not come before/);
+
+  const itself = await server.call('move_page', { pageId: 'b', afterPageId: 'b' });
+  assert.equal(itself.isError, true);
+  assert.match(itself.text, /before or after itself/);
+
+  const sameTwice = await server.call('move_page', { pageId: 'c', afterPageId: 'a', beforePageId: 'a' });
+  assert.equal(sameTwice.isError, true);
+  assert.match(sameTwice.text, /two different siblings/);
+
+  assert.equal(moves(), before);
+  assert.equal(docmost.page('b')?.position, 'a1aaa');
+  assert.equal(docmost.page('c')?.position, 'a2aaa');
+});
+
 test('a created page stays at the end when the follow-up move is refused', async (t) => {
   const { docmost, server } = await startHarness(t, [makePage({ id: 'a', position: 'a0aaa' })]);
   docmost.rejectMoves(400, 'Invalid move position');
