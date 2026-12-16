@@ -1308,6 +1308,7 @@ export const findQuote = (document: EditorNode, quote: string): QuoteMatch => {
 
 export type DocmostSpace = z.infer<typeof spaceSchema>;
 export type DocmostTreePage = z.infer<typeof treePageSchema>;
+export type DocmostTreeNode = DocmostTreePage & { children?: DocmostTreeNode[] };
 export type DocmostSearchResult = z.infer<typeof searchResultSchema>;
 export type DocmostRevision = z.infer<typeof revisionSchema>;
 export type DocmostRecentPage = z.infer<typeof recentPageSchema>;
@@ -1683,17 +1684,18 @@ export const createDocmostClient = (config: DocmostConfig) => {
     endpoint: string,
     body: object,
     itemSchema: ItemSchema,
+    maxItems = MAX_LIST_ITEMS,
   ): Promise<{ items: z.infer<ItemSchema>[]; complete: boolean }> => {
     const collectedItems: z.infer<ItemSchema>[] = [];
     let cursor: string | undefined;
     let dropped = false;
     do {
       const result = await post(endpoint, { ...body, limit: PAGE_SIZE, cursor }, paginatedSchema(itemSchema));
-      const room = MAX_LIST_ITEMS - collectedItems.length;
+      const room = maxItems - collectedItems.length;
       collectedItems.push(...result.items.slice(0, room));
       dropped = result.items.length > room;
       cursor = result.meta.hasNextPage ? (result.meta.nextCursor ?? undefined) : undefined;
-    } while (cursor && collectedItems.length < MAX_LIST_ITEMS);
+    } while (cursor && collectedItems.length < maxItems);
     return { items: collectedItems, complete: cursor === undefined && !dropped };
   };
 
@@ -1838,14 +1840,59 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return UUID_PATTERN.test(normalizedReference) ? normalizedReference : (await getPage(normalizedReference)).id;
   };
 
+  const sidebarBody = async (target: { spaceId: string } | { parentPageId: string }) =>
+    'spaceId' in target ? { spaceId: target.spaceId } : { pageId: await resolvePageId(target.parentPageId) };
+
   const listChildPages = async (
     target: { spaceId: string } | { parentPageId: string },
   ): Promise<{ items: DocmostTreePage[]; complete: boolean }> =>
-    collectPages(
-      '/pages/sidebar-pages',
-      'spaceId' in target ? { spaceId: target.spaceId } : { pageId: await resolvePageId(target.parentPageId) },
-      treePageSchema,
-    );
+    collectPages('/pages/sidebar-pages', await sidebarBody(target), treePageSchema);
+
+  // Docmost's sidebar endpoint returns one level. depth walks it, sharing the 1000-page cap.
+  const listPageTree = async (
+    target: { spaceId: string } | { parentPageId: string },
+    depth: number,
+  ): Promise<{ items: DocmostTreeNode[]; complete: boolean }> => {
+    let remaining = MAX_LIST_ITEMS;
+    const walk = async (
+      nodeTarget: { spaceId: string } | { parentPageId: string },
+      levels: number,
+    ): Promise<{ items: DocmostTreeNode[]; complete: boolean }> => {
+      if (remaining <= 0) {
+        return { items: [], complete: false };
+      }
+      const { items, complete } = await collectPages(
+        '/pages/sidebar-pages',
+        await sidebarBody(nodeTarget),
+        treePageSchema,
+        remaining,
+      );
+      remaining -= items.length;
+      if (levels <= 1) {
+        return { items, complete };
+      }
+      let treeComplete = complete;
+      const withChildren: DocmostTreeNode[] = [];
+      for (const page of items) {
+        if (!page.hasChildren) {
+          withChildren.push({ ...page, children: [] });
+          continue;
+        }
+        if (remaining <= 0) {
+          treeComplete = false;
+          withChildren.push({ ...page, children: [] });
+          continue;
+        }
+        const children = await walk({ parentPageId: page.id }, levels - 1);
+        if (!children.complete) {
+          treeComplete = false;
+        }
+        withChildren.push({ ...page, children: children.items });
+      }
+      return { items: withChildren, complete: treeComplete };
+    };
+    return walk(target, depth);
+  };
 
   const createPage = async (input: CreatePageInput): Promise<DocmostPage> => {
     let { spaceId, parentPageId } = input;
@@ -2808,6 +2855,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
     listSpaces,
     getSpace,
     listChildPages,
+    listPageTree,
     searchPages,
     getPage,
     listPageHistory,

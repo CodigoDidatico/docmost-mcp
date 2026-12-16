@@ -13,6 +13,7 @@ import {
   type DocmostClient,
   type DocmostLinkedPage,
   type DocmostPage,
+  type DocmostTreeNode,
 } from './docmost.js';
 import { startHttpServer } from './http.js';
 
@@ -60,6 +61,16 @@ const summarizePage = (client: DocmostClient, page: DocmostPage) => ({
   parentPageId: page.parentPageId ?? null,
   url: client.pageUrl(page.slugId),
   updatedAt: page.updatedAt ?? null,
+});
+
+const summarizeTreePage = (client: DocmostClient, page: DocmostTreeNode): PageListItem => ({
+  id: page.id,
+  slugId: page.slugId,
+  title: page.title,
+  hasChildren: page.hasChildren ?? false,
+  url: client.pageUrl(page.slugId),
+  updatedAt: page.updatedAt ?? null,
+  ...(page.children === undefined ? {} : { children: page.children.map((child) => summarizeTreePage(client, child)) }),
 });
 
 const summarizeLinkedPage = (client: DocmostClient, page: DocmostLinkedPage) => ({
@@ -259,17 +270,33 @@ const workspaceOutput = z.looseObject({
 
 const memberListOutput = z.looseObject({ members: z.array(memberOutput), nextCursor: nextCursorOutput });
 
+type PageListItem = {
+  id: string;
+  slugId: string;
+  title?: string | null;
+  hasChildren: boolean;
+  url: string;
+  updatedAt: string | null;
+  children?: PageListItem[];
+};
+
+const pageListItemSchema: z.ZodType<PageListItem> = z.lazy(() =>
+  z.looseObject({
+    id: z.string(),
+    slugId: z.string(),
+    title: z.string().nullish(),
+    hasChildren: z.boolean(),
+    url: z.string(),
+    updatedAt: z.string().nullable(),
+    children: z
+      .array(pageListItemSchema)
+      .optional()
+      .describe('Nested pages when depth is greater than 1; absent on the deepest level.'),
+  }),
+);
+
 const pageListOutput = z.looseObject({
-  pages: z.array(
-    z.looseObject({
-      id: z.string(),
-      slugId: z.string(),
-      title: z.string().nullish(),
-      hasChildren: z.boolean(),
-      url: z.string(),
-      updatedAt: z.string().nullable(),
-    }),
-  ),
+  pages: z.array(pageListItemSchema),
   note: z.string().optional().describe('Set when the list of pages was cut short.'),
 });
 
@@ -631,32 +658,36 @@ const createServer = (): McpServer => {
     {
       title: 'List Docmost pages',
       description:
-        'Browses the page tree, listing the top-level pages of a space or the direct children of a page in sidebar order, all at once up to 1000, with whether each has children; to search, filter by label or see recent pages, use find_pages.',
+        'Browses the page tree, listing the top-level pages of a space or the direct children of a page in sidebar order, all at once up to 1000, with whether each has children. With depth, nests that many levels under children; Docmost returns one level per request. To search, filter by label or see recent pages, use find_pages.',
       inputSchema: {
         spaceId: z.string().optional().describe('Space id from get_workspace; lists the root pages of that space.'),
         parentPageId: pageReferenceSchema.optional().describe('Lists the direct children of this page instead.'),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(8)
+          .optional()
+          .describe(
+            'Levels of the tree to return, counting this level as 1. Defaults to 1, the direct pages only. Deeper levels are nested under children, and the whole tree still stops at 1000 pages.',
+          ),
       },
       outputSchema: pageListOutput,
       annotations: readOnlyAnnotations,
     },
-    ({ spaceId, parentPageId }) =>
+    ({ spaceId, parentPageId, depth }) =>
       runTool<typeof pageListOutput>(
         async (client) => {
           if (!spaceId && !parentPageId) {
             throw new Error('Provide spaceId or parentPageId; find_pages lists recently updated pages.');
           }
-          const { items, complete } = await client.listChildPages(
-            parentPageId ? { parentPageId } : { spaceId: spaceId ?? '' },
-          );
+          const target = parentPageId ? { parentPageId } : { spaceId: spaceId ?? '' };
+          const { items, complete } =
+            depth === undefined || depth === 1
+              ? await client.listChildPages(target)
+              : await client.listPageTree(target, depth);
           return {
-            pages: items.map((page) => ({
-              id: page.id,
-              slugId: page.slugId,
-              title: page.title,
-              hasChildren: page.hasChildren ?? false,
-              url: client.pageUrl(page.slugId),
-              updatedAt: page.updatedAt ?? null,
-            })),
+            pages: items.map((page) => summarizeTreePage(client, page)),
             ...(complete ? {} : { note: `first ${MAX_LIST_ITEMS} pages only; the rest were not fetched` }),
           };
         },
