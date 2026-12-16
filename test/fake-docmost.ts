@@ -545,6 +545,7 @@ export const startFakeDocmost = async (
     const json = liveJson(page);
     if (json !== undefined) {
       page.json = json;
+      page.markdown = editorToMarkdown(json);
       touch(page);
     }
   };

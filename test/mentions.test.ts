@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ACCOUNT, commentMark, doc, makePage, paragraph, SPACE_ID, text, type EditorNode } from './fake-docmost.ts';
-import { readPageResult, startHarness } from './helpers.ts';
+import { closedPortUrl, readPageResult, startHarness } from './helpers.ts';
 
 const PRIYA = { id: 'user-2', name: 'Priya Sharma' };
 const mention = (label: string, entityId: string, id = 'mention-1'): EditorNode => ({
@@ -268,7 +268,7 @@ test('emails, bare @names and @[text] inside code are not turned into mentions',
   );
 });
 
-test('a mention next to a table is still stored as a mention node', async (t) => {
+test('a mention next to a table is spliced in through the live document', async (t) => {
   const { docmost, server } = await startHarness(t, [], { members: [PRIYA] });
 
   const created = resultOf(
@@ -278,8 +278,27 @@ test('a mention next to a table is still stored as a mention node', async (t) =>
       spaceId: SPACE_ID,
     }),
   );
+  docmost.saveLive(created.id);
   assert.equal(mentionsIn(docmost.page(created.id)?.json).length, 1);
   assert.match(await bodyOf(server, created.id), /@\[Priya Sharma\]/);
+  assert.equal(JSON.stringify(docmost.page(created.id)?.json).includes('\uE000'), false);
+  assert.equal(
+    docmost.writes().some((write) => write.body.format === 'json' && write.body.operation === 'replace'),
+    false,
+  );
+});
+
+test('a mention next to a table falls back to the saved page when the live document is unreachable', async (t) => {
+  const { docmost, server } = await startHarness(t, [], { members: [PRIYA], collabUrl: await closedPortUrl() });
+
+  const created = resultOf(
+    await server.call('create_page', {
+      title: 'Plan',
+      markdown: '| Name | Note |\n| --- | --- |\n| Ada | @[Priya Sharma] |',
+      spaceId: SPACE_ID,
+    }),
+  );
+  assert.equal(mentionsIn(docmost.page(created.id)?.json).length, 1);
   assert.ok(docmost.writes().some((write) => write.body.format === 'json'));
 });
 

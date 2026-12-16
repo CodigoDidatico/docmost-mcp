@@ -2184,14 +2184,41 @@ export const createDocmostClient = (config: DocmostConfig) => {
     }
   };
 
+  const hasSentinel = (node: EditorNode): boolean =>
+    (node.text ?? '').includes(MENTION_SENTINEL_START) || (node.content ?? []).some(hasSentinel);
+
+  // Turns the sentinels just written into mention nodes. Through the live document only the blocks holding them
+  // change, merging with anyone editing; without it, the saved page is rewritten from its editor JSON.
   const materializeMentions = async (pageId: string, members: Map<string, Member>): Promise<DocmostPage> => {
+    const creatorId = await currentAccountId();
+    const attempt = await openLive(pageId);
+    if ('live' in attempt) {
+      const { live } = attempt;
+      try {
+        const blocks = (live.document.content ?? []).filter(hasSentinel);
+        if (blocks.length > 0) {
+          live.transact(() => {
+            for (const block of blocks) {
+              live.insertBlocks(block, [spliceMentions(block, members, creatorId)]);
+            }
+            live.deleteBlocks(blocks);
+          });
+          await live.confirm(LIVE_CONFIRM_TIMEOUT_MS);
+        }
+      } catch (error) {
+        throw error instanceof LiveUnconfirmedError ? new DocmostError(error.message) : error;
+      } finally {
+        live.close();
+      }
+      return getPage(pageId);
+    }
     const editor = await post('/pages/info', { pageId }, editorPageSchema);
     return toPage(
       await post(
         '/pages/update',
         {
           pageId,
-          content: spliceMentions(editor.content ?? { type: 'doc' }, members, await currentAccountId()),
+          content: spliceMentions(editor.content ?? { type: 'doc' }, members, creatorId),
           operation: 'replace',
           format: 'json',
         },
