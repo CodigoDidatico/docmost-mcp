@@ -66,6 +66,16 @@ export type FakeComment = {
   editedAt: string | null;
 };
 
+export type FakeNotification = {
+  id: string;
+  type: string;
+  createdAt: string;
+  readAt?: string | null;
+  pageId?: string | null;
+  spaceId?: string | null;
+  actorId?: string | null;
+};
+
 export type FakeRequest = { endpoint: string; body: Record<string, unknown> };
 
 export type FakeUpload = {
@@ -324,6 +334,9 @@ export const startFakeDocmost = async (
     comments?: FakeComment[];
     members?: FakeMember[];
     spaces?: FakeSpace[];
+    notifications?: FakeNotification[];
+    watchedSpaceIds?: string[];
+    watchedPageIds?: string[];
     sidebarPageSize?: number;
     sidebarWithoutUpdatedAt?: boolean;
   } = {},
@@ -331,6 +344,9 @@ export const startFakeDocmost = async (
   const pages = initialPages.map((page) => structuredClone(page));
   const spaces = options.spaces ?? [{ id: SPACE_ID, name: 'General', slug: 'general' }];
   const comments = (options.comments ?? []).map((comment) => structuredClone(comment));
+  const notifications = (options.notifications ?? []).map((notification) => structuredClone(notification));
+  const watchedSpaces = new Set(options.watchedSpaceIds ?? []);
+  const watchedPages = new Set(options.watchedPageIds ?? []);
   const members = [{ ...ACCOUNT, email: EMAIL, role: 'owner' }, ...(options.members ?? [])];
   const missingEndpoints = new Set<string>();
   const failingEndpoints = new Map<string, { status: number; message: string }>();
@@ -752,6 +768,52 @@ export const startFakeDocmost = async (
     send(response, 200, { data: { ...created, workspaceId: WORKSPACE.id, creatorId: ACCOUNT.id } });
   };
 
+  const notificationView = (notification: FakeNotification) => {
+    const page = findPage(notification.pageId);
+    const space = spaces.find((candidate) => candidate.id === (notification.spaceId ?? page?.spaceId));
+    const actor =
+      notification.actorId === undefined || notification.actorId === null ? null : memberView(notification.actorId);
+    return {
+      id: notification.id,
+      type: notification.type,
+      createdAt: notification.createdAt,
+      readAt: notification.readAt ?? null,
+      pageId: notification.pageId ?? null,
+      spaceId: notification.spaceId ?? page?.spaceId ?? null,
+      actor: actor === null ? null : { id: actor.id, name: actor.name },
+      page: page === undefined ? null : { id: page.id, title: page.title, slugId: page.slugId, icon: null },
+      space: space === undefined ? null : { id: space.id, name: space.name, slug: space.slug },
+    };
+  };
+
+  const handleNotifications = (endpoint: string, body: Record<string, unknown>, response: ServerResponse) => {
+    if (endpoint === '/notifications/unread-count') {
+      send(response, 200, { data: { count: notifications.filter((notification) => !notification.readAt).length } });
+      return;
+    }
+    if (endpoint === '/notifications/mark-all-read' || endpoint === '/notifications/mark-read') {
+      const ids = Array.isArray(body.notificationIds) ? body.notificationIds : undefined;
+      for (const notification of notifications) {
+        if (!notification.readAt && (ids === undefined || ids.includes(notification.id))) {
+          notification.readAt = '2026-11-26T12:00:00.000Z';
+        }
+      }
+      send(response, 200, { data: null });
+      return;
+    }
+    const type = typeof body.type === 'string' ? body.type : 'all';
+    const visible = notifications
+      .filter((notification) =>
+        type === 'updates'
+          ? notification.type === 'page.updated'
+          : type === 'direct'
+            ? notification.type !== 'page.updated'
+            : true,
+      )
+      .sort((first, second) => byNewest(first.createdAt, second.createdAt) || second.id.localeCompare(first.id));
+    send(response, 200, { data: cursorPage(visible.map(notificationView), body) });
+  };
+
   const handle = (
     endpoint: string,
     body: Record<string, unknown>,
@@ -993,6 +1055,46 @@ export const startFakeDocmost = async (
     }
     if (endpoint.startsWith('/comments/') && endpoint !== '/comments/create') {
       handleComment(endpoint, body, response);
+      return;
+    }
+    if (endpoint === '/notifications' || endpoint.startsWith('/notifications/')) {
+      handleNotifications(endpoint, body, response);
+      return;
+    }
+    if (endpoint === '/spaces/watched-ids') {
+      send(response, 200, {
+        data: { items: [...watchedSpaces], meta: { hasNextPage: false, nextCursor: null } },
+      });
+      return;
+    }
+    if (endpoint === '/spaces/watch' || endpoint === '/spaces/unwatch' || endpoint === '/spaces/watch-status') {
+      const space = spaces.find((candidate) => candidate.id === body.spaceId);
+      if (space === undefined) {
+        send(response, 404, { message: 'Space not found' });
+        return;
+      }
+      if (endpoint === '/spaces/watch') {
+        watchedSpaces.add(space.id);
+      }
+      if (endpoint === '/spaces/unwatch') {
+        watchedSpaces.delete(space.id);
+      }
+      send(response, 200, { data: { watching: watchedSpaces.has(space.id) } });
+      return;
+    }
+    if (endpoint === '/pages/watch' || endpoint === '/pages/unwatch' || endpoint === '/pages/watch-status') {
+      const watchedPage = findPage(body.pageId);
+      if (watchedPage === undefined) {
+        send(response, 404, { message: 'Page not found' });
+        return;
+      }
+      if (endpoint === '/pages/watch') {
+        watchedPages.add(watchedPage.id);
+      }
+      if (endpoint === '/pages/unwatch') {
+        watchedPages.delete(watchedPage.id);
+      }
+      send(response, 200, { data: { watching: watchedPages.has(watchedPage.id) } });
       return;
     }
     const page = findPage(body.pageId);

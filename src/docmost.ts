@@ -217,6 +217,38 @@ const linkedPageSchema = z.object({
 
 const labelSchema = z.object({ id: z.string(), name: z.string() });
 
+const notificationSchema = z.looseObject({
+  id: z.string(),
+  type: z.string(),
+  createdAt: z.string(),
+  readAt: z.string().nullish(),
+  actor: memberSchema.nullish(),
+  page: z
+    .object({
+      id: z.string(),
+      title: z.string().nullish(),
+      slugId: z.string().nullish(),
+    })
+    .nullish(),
+  space: z
+    .object({
+      id: z.string(),
+      name: z.string().nullish(),
+      slug: z.string().nullish(),
+    })
+    .nullish(),
+});
+
+const watchedSpaceIdsSchema = z.object({
+  items: z.array(z.string()),
+  meta: z
+    .object({
+      hasNextPage: z.boolean(),
+      nextCursor: z.string().nullish(),
+    })
+    .nullish(),
+});
+
 const suggestSchema = z.looseObject({ users: z.array(memberSchema).optional() });
 
 const attachmentSchema = z.object({ id: z.string(), fileName: z.string(), mimeType: z.string().nullish() });
@@ -3111,6 +3143,15 @@ export const createDocmostClient = (config: DocmostConfig) => {
   const getSpace = async (spaceId: string) => {
     const space = await post('/spaces/info', { spaceId }, spaceInfoSchema);
     const homePage = space.homePage;
+    let watching: boolean | undefined;
+    try {
+      watching = (await post('/spaces/watch-status', { spaceId: space.id }, z.object({ watching: z.boolean() })))
+        .watching;
+    } catch (error) {
+      if (!(error instanceof DocmostError) || (error.status !== 403 && error.status !== 404)) {
+        throw error;
+      }
+    }
     return {
       id: space.id,
       name: space.name,
@@ -3119,6 +3160,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
       visibility: space.visibility ?? null,
       memberCount: space.memberCount ?? null,
       role: space.membership?.role ?? null,
+      ...(watching === undefined ? {} : { watching }),
       homePage:
         homePage === undefined || homePage === null
           ? null
@@ -3130,6 +3172,80 @@ export const createDocmostClient = (config: DocmostConfig) => {
               url: pageUrl(homePage.slugId),
             },
     };
+  };
+
+  const listWatchedSpaceIds = async (): Promise<string[] | undefined> => {
+    try {
+      return (await post('/spaces/watched-ids', {}, watchedSpaceIdsSchema)).items;
+    } catch (error) {
+      if (error instanceof MissingEndpointError) {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+
+  const listNotifications = async (type: 'direct' | 'updates' | 'all' | undefined, limit: number, cursor?: string) => {
+    const [{ items, nextCursor }, unread] = await Promise.all([
+      fetchCursorPage('/notifications', type === undefined ? {} : { type }, notificationSchema, limit, cursor),
+      post('/notifications/unread-count', {}, z.object({ count: z.number() })),
+    ]);
+    return {
+      unreadCount: unread.count,
+      notifications: items.map((notification) => ({
+        id: notification.id,
+        type: notification.type,
+        createdAt: notification.createdAt,
+        readAt: notification.readAt ?? null,
+        actor: notification.actor?.name ?? null,
+        page:
+          notification.page === undefined || notification.page === null
+            ? null
+            : {
+                id: notification.page.id,
+                title: notification.page.title ?? null,
+                slugId: notification.page.slugId ?? null,
+                url: notification.page.slugId ? pageUrl(notification.page.slugId) : null,
+              },
+        space:
+          notification.space === undefined || notification.space === null
+            ? null
+            : {
+                id: notification.space.id,
+                name: notification.space.name ?? null,
+                slug: notification.space.slug ?? null,
+              },
+      })),
+      nextCursor,
+    };
+  };
+
+  const markNotificationsRead = async (input: { notificationIds?: string[]; all?: boolean }) => {
+    if (input.all === true) {
+      await post('/notifications/mark-all-read', {}, z.unknown().nullish());
+    } else {
+      await post('/notifications/mark-read', { notificationIds: input.notificationIds }, z.unknown().nullish());
+    }
+    return { unreadCount: (await post('/notifications/unread-count', {}, z.object({ count: z.number() }))).count };
+  };
+
+  const setWatch = async (input: { pageId?: string; spaceId?: string; watching: boolean }) => {
+    if (input.pageId !== undefined) {
+      const pageId = await resolvePageId(input.pageId);
+      const result = await post(
+        input.watching ? '/pages/watch' : '/pages/unwatch',
+        { pageId },
+        z.object({ watching: z.boolean() }),
+      );
+      return { pageId, watching: result.watching };
+    }
+    const spaceId = input.spaceId ?? '';
+    const result = await post(
+      input.watching ? '/spaces/watch' : '/spaces/unwatch',
+      { spaceId },
+      z.object({ watching: z.boolean() }),
+    );
+    return { spaceId, watching: result.watching };
   };
 
   const createSpace = (input: CreateSpaceInput): Promise<DocmostSpace> =>
@@ -3334,6 +3450,10 @@ export const createDocmostClient = (config: DocmostConfig) => {
     pageUrl,
     listSpaces,
     getSpace,
+    listWatchedSpaceIds,
+    listNotifications,
+    markNotificationsRead,
+    setWatch,
     listChildPages,
     listPageTree,
     searchPages,
