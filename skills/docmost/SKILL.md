@@ -47,8 +47,38 @@ Goal: every page is findable, current and owned. Search before creating; update 
 - Body headings start at `##` (the title is the H1). Docmost builds the table of contents from headings, so make them descriptive.
 - Short paragraphs; lists for steps; tables for comparisons; warning or danger callouts for risks; toggles for long detail most readers skip.
 - Link, don't copy: link the source page instead of repeating it. Content that must appear on several pages belongs in a synced block (created in the editor).
-- Diagrams: Mermaid code blocks for flows written from text; Draw.io or Excalidraw for hand-drawn ones (created in the editor).
+- Visuals: see Choosing the form.
 - Files and images: `upload_attachment`; describe every image in the text around it.
+
+### Choosing the form
+Pick the form from the shape of the content, not habit. Prose only for reasoning and context.
+
+| Content | Form |
+|---|---|
+| Ordered steps | Numbered list |
+| Options compared on the same attributes | Table, one row per option |
+| Reference values (config, endpoints, owners) | Table |
+| Risk, breaking change, irreversible step | `:::danger` or `:::warning` callout |
+| Tip, context, page purpose | `:::info` callout; outcome or done state `:::success` |
+| Long detail most readers skip (logs, edge cases) | Toggle |
+| Process with branches, loops or hand-offs | Mermaid `flowchart` |
+| Calls between services or people over time | Mermaid `sequenceDiagram` |
+| States and transitions (booking, payment) | Mermaid `stateDiagram-v2` |
+| Data model, tables and relations | Mermaid `erDiagram` |
+| Architecture, components and what calls what | Mermaid `flowchart` with subgraphs, or `C4Context` / `C4Container` |
+| Plan with dates and dependencies | Mermaid `gantt`; milestones only: `timeline` |
+| Items placed on two axes (impact x effort) | Mermaid `quadrantChart` |
+| A few numbers over time or as parts of a whole | Table; trend: Mermaid `xychart-beta`; shares: `pie` |
+| Free layout, wireframe, whiteboard sketch | Excalidraw or Draw.io (editor only) |
+| Formula | Math block |
+
+Visual rules:
+- One diagram, one idea. Over ~15 nodes: split it or move detail to a table.
+- Put the point in a sentence right above the diagram; the diagram supports it and is readable without it.
+- Short node labels; consistent direction (`LR` for pipelines, `TD` for hierarchies); name every arrow that is not obvious.
+- Prefer Mermaid over images: it is text, so it can be searched, reviewed in history and edited by anyone. Never paste screenshots of text or code.
+- A visual repeats nothing: do not also describe every box in prose.
+- After writing, `get_page` and check the block came back as written; a Mermaid error shows as source on the page.
 
 ### Page types
 - Decision: context, options considered, decision, consequences, date, decided by. Never rewrite a past decision; add a new one that supersedes it and link both ways.

@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { startHarness } from './helpers.ts';
 
+// Mermaid diagram types the skill recommends; they are not MCP fields.
+const MERMAID_KEYWORDS = new Set(['sequenceDiagram', 'erDiagram', 'quadrantChart', 'stateDiagram-v2', 'xychart-beta']);
+
 // skills/docmost/SKILL.md names tools and fields; a rename in the server must update the skill.
 test('every tool and field named in skills/docmost/SKILL.md exists in the server', async (t) => {
   const { server } = await startHarness(t, []);
@@ -15,7 +18,9 @@ test('every tool and field named in skills/docmost/SKILL.md exists in the server
     ]),
   );
   const skill = await readFile(new URL('../skills/docmost/SKILL.md', import.meta.url), 'utf8');
-  const names = [...skill.matchAll(/`([^`\s]+)`/g)].map((match) => match[1] ?? '');
+  const names = [...skill.matchAll(/`([^`\s]+)`/g)]
+    .map((match) => match[1] ?? '')
+    .filter((name) => !MERMAID_KEYWORDS.has(name));
 
   const missingTools = names.filter((name) => /^[a-z]+(_[a-z]+)+$/.test(name) && !toolNames.has(name));
   const missingFields = names.filter((name) => /^[a-z]+[A-Z][A-Za-z]*$/.test(name) && !fields.has(name));
