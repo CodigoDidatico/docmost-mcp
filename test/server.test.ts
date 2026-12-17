@@ -25,7 +25,7 @@ const statusWithHost = (url: string, host: string, token: string) =>
       .end(body);
   });
 
-test('lists the 29 tools with their annotations and sends the instructions', async (t) => {
+test('lists the 31 tools with their annotations and sends the instructions', async (t) => {
   const { docmost, server } = await startHarness(t, []);
   const { tools } = await server.client.listTools();
   const readOnly = { readOnlyHint: true, openWorldHint: true };
@@ -38,6 +38,8 @@ test('lists the 29 tools with their annotations and sends the instructions', asy
     list_notifications: readOnly,
     mark_notifications_read: { ...write, destructiveHint: false, idempotentHint: true },
     set_watch: { ...write, destructiveHint: false, idempotentHint: true },
+    list_favorites: readOnly,
+    update_favorite: { ...write, destructiveHint: false, idempotentHint: true },
     create_space: { ...write, destructiveHint: false },
     update_space: { ...write, destructiveHint: true, idempotentHint: true },
     list_pages: readOnly,
@@ -107,6 +109,7 @@ test('read-only mode lists only the tools that leave Docmost unchanged, and reje
       'get_space',
       'list_members',
       'list_notifications',
+      'list_favorites',
       'list_pages',
       'find_pages',
       'get_page',

@@ -35,6 +35,8 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 ## Staying informed
 - `list_notifications` (`type`: `direct` for mentions, comments and the like; `updates` for page changes) shows what needs attention; `mark_notifications_read` only after acting on them.
 - `set_watch` on the pages and spaces you own, so their changes reach your notifications. `get_space` and `get_workspace` show `watching`.
+- `list_favorites` lists this account's favorites, newest first. Pass `type` `page` or `space`; with `type` set, `spaceId` keeps one space. Follow `nextCursor`.
+- `update_favorite` sets `favorite` true to add, or false to remove, one page (`pageId`) or one space (`spaceId`). Repeating it changes nothing.
 
 ## Documentation standards
 Goal: every page is findable, current and owned. Search before creating; update an existing page rather than add a duplicate.

@@ -76,6 +76,15 @@ export type FakeNotification = {
   actorId?: string | null;
 };
 
+export type FakeFavorite = {
+  id: string;
+  type: 'page' | 'space' | 'template';
+  pageId?: string | null;
+  spaceId?: string | null;
+  templateId?: string | null;
+  template?: { id: string; title?: string | null; spaceId?: string | null } | null;
+};
+
 export type FakeRequest = { endpoint: string; body: Record<string, unknown> };
 
 export type FakeUpload = {
@@ -335,6 +344,7 @@ export const startFakeDocmost = async (
     members?: FakeMember[];
     spaces?: FakeSpace[];
     notifications?: FakeNotification[];
+    favorites?: FakeFavorite[];
     watchedSpaceIds?: string[];
     watchedPageIds?: string[];
     sidebarPageSize?: number;
@@ -345,6 +355,7 @@ export const startFakeDocmost = async (
   const spaces = options.spaces ?? [{ id: SPACE_ID, name: 'General', slug: 'general' }];
   const comments = (options.comments ?? []).map((comment) => structuredClone(comment));
   const notifications = (options.notifications ?? []).map((notification) => structuredClone(notification));
+  const favorites = (options.favorites ?? []).map((favorite) => structuredClone(favorite));
   const watchedSpaces = new Set(options.watchedSpaceIds ?? []);
   const watchedPages = new Set(options.watchedPageIds ?? []);
   const members = [{ ...ACCOUNT, email: EMAIL, role: 'owner' }, ...(options.members ?? [])];
@@ -814,6 +825,121 @@ export const startFakeDocmost = async (
     send(response, 200, { data: cursorPage(visible.map(notificationView), body) });
   };
 
+  const memberSpace = (spaceId: string | null | undefined) =>
+    spaceId !== undefined && spaceId !== null && spaces.some((space) => space.id === spaceId);
+
+  const visibleFavorite = (favorite: FakeFavorite) => {
+    if (favorite.type === 'page') {
+      const page = findPage(favorite.pageId);
+      return page !== undefined && !page.deletedAt && memberSpace(page.spaceId);
+    }
+    if (favorite.type === 'space') {
+      return memberSpace(favorite.spaceId);
+    }
+    const templateSpaceId = favorite.template?.spaceId ?? favorite.spaceId;
+    return templateSpaceId === undefined || templateSpaceId === null || memberSpace(templateSpaceId);
+  };
+
+  const favoriteView = (favorite: FakeFavorite) => {
+    const page = favorite.type === 'page' ? findPage(favorite.pageId) : undefined;
+    const spaceId =
+      favorite.type === 'space'
+        ? favorite.spaceId
+        : favorite.type === 'page'
+          ? page?.spaceId
+          : favorite.template?.spaceId;
+    const space =
+      favorite.type === 'template' ? undefined : spaces.find((candidate) => candidate.id === (spaceId ?? undefined));
+    return {
+      id: favorite.id,
+      type: favorite.type,
+      pageId: page?.id ?? favorite.pageId ?? null,
+      spaceId: favorite.type === 'space' ? (favorite.spaceId ?? null) : (page?.spaceId ?? null),
+      templateId: favorite.templateId ?? favorite.template?.id ?? null,
+      userId: ACCOUNT.id,
+      workspaceId: WORKSPACE.id,
+      createdAt: START_TIME,
+      page:
+        page === undefined
+          ? null
+          : { id: page.id, slugId: page.slugId, title: page.title, icon: null, isBase: false, spaceId: page.spaceId },
+      space: space === undefined ? null : { id: space.id, name: space.name, slug: space.slug, logo: null },
+      template: favorite.type === 'template' ? (favorite.template ?? null) : null,
+    };
+  };
+
+  const handleFavorites = (endpoint: string, body: Record<string, unknown>, response: ServerResponse) => {
+    if (endpoint === '/favorites/add' || endpoint === '/favorites/remove') {
+      if (body.type === 'page') {
+        if (typeof body.pageId !== 'string') {
+          send(response, 400, { message: 'pageId is required' });
+          return;
+        }
+        const page = findPage(body.pageId);
+        if (page === undefined || page.deletedAt) {
+          send(response, 404, { message: 'Page not found' });
+          return;
+        }
+        if (!memberSpace(page.spaceId)) {
+          send(response, 403, { message: 'Forbidden' });
+          return;
+        }
+        const already = favorites.findIndex((favorite) => favorite.type === 'page' && favorite.pageId === page.id);
+        if (endpoint === '/favorites/add' && already === -1) {
+          favorites.push({ id: `fav-added-${favorites.length + 1}`, type: 'page', pageId: page.id });
+        }
+        if (endpoint === '/favorites/remove' && already !== -1) {
+          favorites.splice(already, 1);
+        }
+        send(response, 200, { data: null });
+        return;
+      }
+      if (body.type === 'space') {
+        if (typeof body.spaceId !== 'string') {
+          send(response, 400, { message: 'spaceId is required' });
+          return;
+        }
+        if (!memberSpace(body.spaceId)) {
+          send(response, 404, { message: 'Space not found' });
+          return;
+        }
+        const already = favorites.findIndex(
+          (favorite) => favorite.type === 'space' && favorite.spaceId === body.spaceId,
+        );
+        if (endpoint === '/favorites/add' && already === -1) {
+          favorites.push({ id: `fav-added-${favorites.length + 1}`, type: 'space', spaceId: body.spaceId });
+        }
+        if (endpoint === '/favorites/remove' && already !== -1) {
+          favorites.splice(already, 1);
+        }
+        send(response, 200, { data: null });
+        return;
+      }
+      send(response, 400, { message: 'Invalid favorite type' });
+      return;
+    }
+    const type = typeof body.type === 'string' ? body.type : undefined;
+    let visible = favorites.filter(visibleFavorite);
+    if (type !== undefined) {
+      visible = visible.filter((favorite) => favorite.type === type);
+    }
+    // Docmost's space filter runs only when type is set; a bare spaceId leaves the list unchanged.
+    if (type !== undefined && typeof body.spaceId === 'string') {
+      const spaceId = body.spaceId;
+      visible = visible.filter((favorite) => {
+        if (favorite.type === 'page') {
+          return findPage(favorite.pageId)?.spaceId === spaceId;
+        }
+        if (favorite.type === 'space') {
+          return favorite.spaceId === spaceId;
+        }
+        return (favorite.template?.spaceId ?? favorite.spaceId) === spaceId;
+      });
+    }
+    visible.sort((first, second) => second.id.localeCompare(first.id));
+    send(response, 200, { data: cursorPage(visible.map(favoriteView), body) });
+  };
+
   const handle = (
     endpoint: string,
     body: Record<string, unknown>,
@@ -1059,6 +1185,10 @@ export const startFakeDocmost = async (
     }
     if (endpoint === '/notifications' || endpoint.startsWith('/notifications/')) {
       handleNotifications(endpoint, body, response);
+      return;
+    }
+    if (endpoint === '/favorites' || endpoint.startsWith('/favorites/')) {
+      handleFavorites(endpoint, body, response);
       return;
     }
     if (endpoint === '/spaces/watched-ids') {

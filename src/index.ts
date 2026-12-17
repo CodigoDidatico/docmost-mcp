@@ -775,6 +775,83 @@ const createServer = (): McpServer => {
       }),
   );
 
+  const favoriteOutput = z.looseObject({
+    type: z.string(),
+    id: z.string().describe('Id of the favorited page, space or template.'),
+    title: z.string().nullable().describe('Page or template title; null for a space.'),
+    name: z.string().nullable().describe('Space name; null for a page or template.'),
+    slugId: z.string().nullable().describe('Page slug id; null for a space or template.'),
+    space: z
+      .looseObject({ id: z.string(), name: z.string().nullable() })
+      .nullable()
+      .describe('Space the favorite belongs to, or the space itself when the favorite is a space.'),
+    url: z.string().nullable(),
+  });
+
+  const favoriteListOutput = z.looseObject({
+    favorites: z.array(favoriteOutput),
+    nextCursor: nextCursorOutput,
+  });
+
+  const favoriteUpdateOutput = z.looseObject({
+    type: z.enum(['page', 'space']),
+    pageId: z.string().optional(),
+    spaceId: z.string().optional(),
+    favorite: z.boolean(),
+  });
+
+  const favoriteTypeSchema = z.enum(['page', 'space']);
+
+  server.registerTool(
+    'list_favorites',
+    {
+      title: 'List Docmost favorites',
+      description:
+        'Lists favorites for the signed-in account, newest first. type page or space limits the list; omit it for both, plus any template favorites Docmost returns. With type set, spaceId keeps favorites in that space. Docmost ignores spaceId when type is omitted. Needs Docmost 0.80 or newer.',
+      inputSchema: {
+        type: favoriteTypeSchema.optional().describe('Favorite kind to list. Omit for every kind.'),
+        spaceId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Space id from get_workspace. Applied by Docmost only when type is set.'),
+        limit: listLimitSchema,
+        cursor: cursorSchema,
+      },
+      outputSchema: favoriteListOutput,
+      annotations: readOnlyAnnotations,
+    },
+    ({ type, spaceId, limit, cursor }) =>
+      runTool<typeof favoriteListOutput>((client) => client.listFavorites(type, spaceId, limit ?? 20, cursor)),
+  );
+
+  server.registerTool(
+    'update_favorite',
+    {
+      title: 'Add or remove a Docmost favorite',
+      description:
+        'Adds or removes one favorite for the signed-in account. type page takes pageId, a page id, slug id or page URL; type space takes spaceId. favorite true adds it and false removes it. Adding a favorite that already exists, or removing one that does not, succeeds and changes nothing. Needs Docmost 0.80 or newer.',
+      inputSchema: {
+        type: favoriteTypeSchema.describe('page or space.'),
+        pageId: pageReferenceSchema.optional().describe('Page to favorite or unfavorite. Required when type is page.'),
+        spaceId: z.string().min(1).optional().describe('Space id from get_workspace. Required when type is space.'),
+        favorite: z.boolean().describe('True to add the favorite, false to remove it.'),
+      },
+      outputSchema: favoriteUpdateOutput,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    ({ type, pageId, spaceId, favorite }) =>
+      runTool<typeof favoriteUpdateOutput>((client) => {
+        if (type === 'page' && (pageId === undefined || spaceId !== undefined)) {
+          throw new Error('A page favorite takes pageId and not spaceId.');
+        }
+        if (type === 'space' && (spaceId === undefined || pageId !== undefined)) {
+          throw new Error('A space favorite takes spaceId and not pageId.');
+        }
+        return client.updateFavorite({ type, pageId, spaceId, favorite });
+      }),
+  );
+
   server.registerTool(
     'create_space',
     {
