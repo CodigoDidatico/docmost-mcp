@@ -5,7 +5,7 @@ description: Read, search, write and review Opraite's Docmost (docs.opraite.pt) 
 
 # Docmost (docs.opraite.pt)
 
-Server: Docmost 0.98.1, Community edition. MCP: `CodigoDidatico/docmost-mcp`. It signs in as a real account: every edit shows under that account in page history. Never print credentials or tokens.
+Server: Docmost (Community edition). MCP: `CodigoDidatico/docmost-mcp`. It signs in as a real account: every edit shows under that account in page history. Never print credentials or tokens.
 
 ## Spaces
 Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
