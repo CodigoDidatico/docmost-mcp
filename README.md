@@ -7,6 +7,13 @@
 [![punyamsingh/docmost-mcp MCP server](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp/badges/score.svg)](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/punyamsingh/docmost-mcp)
 
+> **Opraite fork** of [punyamsingh/docmost-mcp](https://github.com/punyamsingh/docmost-mcp), used with docs.opraite.pt. Adds `get_space`, `list_pages` `depth`, `beforePageId` / `afterPageId` placement and member mentions in page bodies (`@[Full Name]`). Install it from this repo, not from npm:
+>
+> - **Colleagues (Claude Desktop):** the `docmost-opraite.mcpb` extension, see [docs/opraite-install.md](docs/opraite-install.md).
+> - **Developers (Claude Code):** `scripts/install-claude-code.sh [git ref]`.
+> - **Team skill:** [skills/docmost/SKILL.md](skills/docmost/SKILL.md). Review it in every PR that changes tools or behaviour; `test/skill.test.ts` fails on renamed tools or fields.
+> - **Maintainers:** repo protection is `scripts/protect-repo.sh`; `publish.yml` stays disabled. Changes go upstream only when decided.
+
 An MCP server for **self-hosted [Docmost](https://docmost.com)**. Read, search, create and edit wiki pages in Markdown from Claude Code, Claude Desktop, Cursor, VS Code or any other MCP client. Works with the free Community Edition: no Enterprise licence and no API key, just a normal Docmost login.
 
 ```bash
