@@ -7,7 +7,7 @@
 [![punyamsingh/docmost-mcp MCP server](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp/badges/score.svg)](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/punyamsingh/docmost-mcp)
 
-> **Opraite fork** of [punyamsingh/docmost-mcp](https://github.com/punyamsingh/docmost-mcp), used with docs.opraite.pt. Adds `get_space`, `list_pages` `depth`, `beforePageId` / `afterPageId` placement and member mentions in page bodies (`@[Full Name]`). Install it from this repo, not from npm:
+> **Opraite fork** of [punyamsingh/docmost-mcp](https://github.com/punyamsingh/docmost-mcp), used with docs.opraite.pt. Adds `get_space`, `list_pages` `depth`, `beforePageId` / `afterPageId` placement, member mentions in page bodies (`@[Full Name]`), `diff_page_versions`, notifications and watches (`list_notifications`, `mark_notifications_read`, `set_watch`) and Markdown for newer editor blocks. Install it from this repo, not from npm:
 >
 > - **Colleagues (Claude Desktop):** the `docmost-opraite.mcpb` extension, see [docs/opraite-install.md](docs/opraite-install.md).
 > - **Developers (Claude Code):** `scripts/install-claude-code.sh [git ref]`.

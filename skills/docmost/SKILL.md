@@ -14,7 +14,7 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 1. `find_pages` per space (`spaceId`), not workspace-wide only; 2-3 query variants (EN + PT terms).
 2. `get_page` each hit (`outline` first on long pages); record title, URL, `updatedAt`.
 3. `list_comments` (`includeResolved` when history matters). Open threads = open questions; cite them.
-4. Claim looks stale: `list_page_history`, then `get_page` with `historyId` to see who changed what.
+4. Claim looks stale: `list_page_history`, then `diff_page_versions` (`fromHistoryId`, optional `toHistoryId`; without it, against the current page) to see what changed and who changed it.
 5. Cross-check Linear and repo `docs/` when relevant. Report each source with its date.
 
 ## Writing
@@ -31,6 +31,10 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 - The sidebar does not refresh for API changes: reload the browser to see new or moved pages.
 - After publishing: re-read every touched page and compare with the source; report differences.
 - Ask the user before `delete_page` (moves to trash), `delete_comment` or `delete_attachment` (permanent), moving pages between spaces, or space edits.
+
+## Staying informed
+- `list_notifications` (`type`: `direct` for mentions, comments and the like; `updates` for page changes) shows what needs attention; `mark_notifications_read` only after acting on them.
+- `set_watch` on the pages and spaces you own, so their changes reach your notifications. `get_space` and `get_workspace` show `watching`.
 
 ## Documentation standards
 Goal: every page is findable, current and owned. Search before creating; update an existing page rather than add a duplicate.
@@ -91,7 +95,7 @@ Visual rules:
 - Overall verdict as one page-level comment.
 - The author answers in the thread, fixes the text, then resolves (`update_comment` `resolved`). Only the reviewer reopens.
 - A page is not final while it has open threads; `list_comments` shows them.
-- To show what changed since the last review: `list_page_history` and `get_page` with `historyId`.
+- To show what changed since the last review: `diff_page_versions` from the revision that was reviewed.
 
 ### Maintenance
 - Update "last reviewed" whenever you confirm a page is still right.
@@ -104,6 +108,8 @@ Visual rules:
 - Math: `$inline$`, `$$` blocks. Mermaid: a fenced code block with language `mermaid`.
 - A section edit (`update_page` with `heading`) cannot write tables, images, callouts or HTML: use `replace_page_text`, or `update_page` without `heading`.
 - Draw.io and Excalidraw diagrams, synced blocks and the space home page are set in the Docmost editor. Page icons: `update_page` `icon`.
+- A section replace or delete is refused when it would remove a diagram, footnote, tabs or a synced block; a comment on replaced text keeps its thread and loses only the highlight.
+- Saved revisions render footnotes as `[^n]`, tabs as `####` headings and synced-block references as a placeholder; read the source page for their content.
 
 ## Not available (Community)
-No official `/mcp` endpoint, page verification, templates, bases, or DOCX/PDF import and export. No notifications tool. Do not promise them.
+No official `/mcp` endpoint, page verification, templates, bases, or DOCX/PDF import and export. Do not promise them.
