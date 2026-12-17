@@ -239,6 +239,36 @@ const notificationSchema = z.looseObject({
     .nullish(),
 });
 
+const favoriteSchema = z.object({
+  id: z.string(),
+  type: z.string(),
+  pageId: z.string().nullish(),
+  spaceId: z.string().nullish(),
+  templateId: z.string().nullish(),
+  page: z
+    .object({
+      id: z.string(),
+      slugId: z.string().nullish(),
+      title: z.string().nullish(),
+      spaceId: z.string().nullish(),
+    })
+    .nullish(),
+  space: z
+    .object({
+      id: z.string(),
+      name: z.string().nullish(),
+      slug: z.string().nullish(),
+    })
+    .nullish(),
+  template: z
+    .object({
+      id: z.string(),
+      title: z.string().nullish(),
+      spaceId: z.string().nullish(),
+    })
+    .nullish(),
+});
+
 const watchedSpaceIdsSchema = z.object({
   items: z.array(z.string()),
   meta: z
@@ -3361,6 +3391,81 @@ export const createDocmostClient = (config: DocmostConfig) => {
     return { unreadCount: (await post('/notifications/unread-count', {}, z.object({ count: z.number() }))).count };
   };
 
+  const favoriteSpace = (space: z.infer<typeof favoriteSchema>['space']) =>
+    space === undefined || space === null ? null : { id: space.id, name: space.name ?? null };
+
+  const listFavorites = async (
+    type: 'page' | 'space' | undefined,
+    spaceId: string | undefined,
+    limit: number,
+    cursor?: string,
+  ) => {
+    const body: { type?: 'page' | 'space'; spaceId?: string } = {};
+    if (type !== undefined) {
+      body.type = type;
+    }
+    if (spaceId !== undefined) {
+      body.spaceId = spaceId;
+    }
+    const { items, nextCursor } = await fetchCursorPage('/favorites', body, favoriteSchema, limit, cursor);
+    return {
+      favorites: items.map((favorite) => {
+        if (favorite.type === 'space') {
+          const space = favorite.space;
+          return {
+            type: favorite.type,
+            id: space?.id ?? favorite.spaceId ?? favorite.id,
+            title: null,
+            name: space?.name ?? null,
+            slugId: null,
+            space: favoriteSpace(space),
+            url: space?.slug ? `${config.baseUrl}/s/${space.slug}` : null,
+          };
+        }
+        if (favorite.type === 'template') {
+          const template = favorite.template;
+          return {
+            type: favorite.type,
+            id: template?.id ?? favorite.templateId ?? favorite.id,
+            title: template?.title ?? null,
+            name: null,
+            slugId: null,
+            space: favoriteSpace(favorite.space),
+            url: null,
+          };
+        }
+        const page = favorite.page;
+        return {
+          type: favorite.type,
+          id: page?.id ?? favorite.pageId ?? favorite.id,
+          title: page?.title ?? null,
+          name: null,
+          slugId: page?.slugId ?? null,
+          space: favoriteSpace(favorite.space),
+          url: page?.slugId ? pageUrl(page.slugId) : null,
+        };
+      }),
+      nextCursor,
+    };
+  };
+
+  const updateFavorite = async (input: {
+    type: 'page' | 'space';
+    pageId?: string;
+    spaceId?: string;
+    favorite: boolean;
+  }) => {
+    const endpoint = input.favorite ? '/favorites/add' : '/favorites/remove';
+    if (input.type === 'page') {
+      const pageId = await resolvePageId(input.pageId ?? '');
+      await post(endpoint, { type: 'page', pageId }, z.unknown().nullish());
+      return { type: 'page' as const, pageId, favorite: input.favorite };
+    }
+    const spaceId = input.spaceId ?? '';
+    await post(endpoint, { type: 'space', spaceId }, z.unknown().nullish());
+    return { type: 'space' as const, spaceId, favorite: input.favorite };
+  };
+
   const setWatch = async (input: { pageId?: string; spaceId?: string; watching: boolean }) => {
     if (input.pageId !== undefined) {
       const pageId = await resolvePageId(input.pageId);
@@ -3585,6 +3690,8 @@ export const createDocmostClient = (config: DocmostConfig) => {
     listWatchedSpaceIds,
     listNotifications,
     markNotificationsRead,
+    listFavorites,
+    updateFavorite,
     setWatch,
     listChildPages,
     listPageTree,

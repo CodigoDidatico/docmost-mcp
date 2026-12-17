@@ -7,7 +7,7 @@
 [![punyamsingh/docmost-mcp MCP server](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp/badges/score.svg)](https://glama.ai/mcp/servers/punyamsingh/docmost-mcp)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/punyamsingh/docmost-mcp)
 
-> **Opraite fork** of [punyamsingh/docmost-mcp](https://github.com/punyamsingh/docmost-mcp), used with docs.opraite.pt. Adds `get_space`, `list_pages` `depth`, `beforePageId` / `afterPageId` placement, member mentions in page bodies (`@[Full Name]`), `diff_page_versions`, notifications and watches (`list_notifications`, `mark_notifications_read`, `set_watch`) and Markdown for newer editor blocks. Install it from this repo, not from npm:
+> **Opraite fork** of [punyamsingh/docmost-mcp](https://github.com/punyamsingh/docmost-mcp), used with docs.opraite.pt. Adds `get_space`, `list_pages` `depth`, `beforePageId` / `afterPageId` placement, member mentions in page bodies (`@[Full Name]`), `diff_page_versions`, notifications and watches (`list_notifications`, `mark_notifications_read`, `set_watch`), favorites (`list_favorites`, `update_favorite`) and Markdown for newer editor blocks. Install it from this repo, not from npm:
 >
 > - **Colleagues (Claude Desktop):** the `docmost-opraite.mcpb` extension, see [docs/opraite-install.md](docs/opraite-install.md).
 > - **Developers (Claude Code):** `scripts/install-claude-code.sh [git ref]`.
@@ -43,6 +43,8 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 | `list_notifications` | Lists this account's notifications, newest first, with how many are still unread; `type` selects direct notices, page updates, or both |
 | `mark_notifications_read` | Marks notifications read by id, or all of them, and returns the unread count |
 | `set_watch` | Watches or unwatches one page or one space |
+| `list_favorites` | Lists this account's favorites, newest first, on Docmost 0.80 and newer; `type` selects pages or spaces, and with `type` set `spaceId` keeps one space. Template favorites are included when Docmost returns them |
+| `update_favorite` | Adds or removes one favorite page or space; adding a favorite that already exists, or removing one that does not, changes nothing |
 | `create_space` | Creates a space with a name and slug; needs a workspace admin |
 | `update_space` | Renames a space or changes its slug or description; needs space admin rights |
 | `list_pages` | Lists the root pages of a space, or the children of a page, with each page's `updatedAt` on Docmost 0.97 and newer; `depth` nests the tree that many levels |
@@ -68,6 +70,8 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 | `export_pages` | Saves a page as a Markdown or HTML file, or as a `.zip` with its subpages or attachments, or a whole space as a `.zip`, which needs space admin rights, and returns the path and size |
 
 Every tool that takes a page accepts a page id, a slug id, or the page URL copied from the browser.
+
+`list_favorites` pages with `cursor`. Docmost applies `spaceId` only when `type` is set, so a space filter needs `type` too. `update_favorite` turns `favorite` true into an add and false into a remove, and either one is safe to repeat.
 
 Every tool except `get_page` publishes an output schema and returns its result as structured content as well as JSON text. `get_page` returns text only, because some clients give the model just the structured half, where a page's Markdown would arrive as one escaped JSON string.
 
