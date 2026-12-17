@@ -909,15 +909,82 @@ const stringAttr = (node: EditorNode, name: string): string => {
   return typeof value === 'string' ? value : '';
 };
 
-const inlineMarkdown = (nodes: EditorNode[]): string =>
+type RenderContext = { footnoteNumbers: Map<string, string> };
+
+const footnoteNumbersIn = (root: EditorNode): Map<string, string> => {
+  const numbers = new Map<string, string>();
+  let next = 1;
+  const visit = (node: EditorNode) => {
+    if (node.type === 'footnoteReference') {
+      const id = stringAttr(node, 'data-id');
+      const explicit = stringAttr(node, 'referenceNumber');
+      const number = explicit === '' ? String(next) : explicit;
+      if (id !== '' && !numbers.has(id)) {
+        numbers.set(id, number);
+      }
+      const parsed = Number(number);
+      if (Number.isInteger(parsed) && parsed >= next) {
+        next = parsed + 1;
+      } else if (explicit === '') {
+        next += 1;
+      }
+    }
+    node.content?.forEach(visit);
+  };
+  visit(root);
+  return numbers;
+};
+
+const footnoteLabel = (node: EditorNode, context: RenderContext): string => {
+  const linked = context.footnoteNumbers.get(stringAttr(node, 'data-id'));
+  if (linked !== undefined) {
+    return linked;
+  }
+  const id = stringAttr(node, 'id').replace(/^fn:/, '');
+  return id === '' ? '?' : id;
+};
+
+const linkPreviewMarkdown = (node: EditorNode): string => {
+  const url = stringAttr(node, 'url');
+  const title = stringAttr(node, 'title');
+  const label = escapeLinkText(title === '' ? url : title);
+  if (url === '' && label === '') {
+    return '';
+  }
+  return url === '' ? label : `[${label}](${url})`;
+};
+
+const pageMentionMarkdown = (node: EditorNode): string => {
+  const rawLabel = mentionLabel(node);
+  const label = bracketSafeLabel(rawLabel) ? rawLabel : rawLabel.replace(/[[\]\\]/g, '') || 'page';
+  const slugId = stringAttr(node, 'slugId');
+  if (slugId === '') {
+    return label;
+  }
+  const anchorId = stringAttr(node, 'anchorId');
+  return `[${escapeLinkText(label)}](/p/${slugId}${anchorId === '' ? '' : `#${anchorId}`})`;
+};
+
+const inlineMarkdown = (nodes: EditorNode[], context: RenderContext): string =>
   nodes
     .map((node) => {
       if (node.type === 'hardBreak') {
         return '  \n';
       }
+      if (node.type === 'footnoteReference') {
+        const number =
+          context.footnoteNumbers.get(stringAttr(node, 'data-id')) || stringAttr(node, 'referenceNumber') || '?';
+        return `[^${number}]`;
+      }
+      if (node.type === 'linkMention') {
+        return linkPreviewMarkdown(node);
+      }
       const mention = renderedUserMention(node);
       if (mention !== undefined) {
         return mention;
+      }
+      if (node.type === 'mention' && node.attrs?.entityType === 'page') {
+        return pageMentionMarkdown(node);
       }
       if (node.type === 'mention') {
         return inlineText(node, true);
@@ -926,7 +993,7 @@ const inlineMarkdown = (nodes: EditorNode[]): string =>
         return `$${stringAttr(node, 'text')}$`;
       }
       if (node.type !== 'text') {
-        return inlineMarkdown(node.content ?? []);
+        return inlineMarkdown(node.content ?? [], context);
       }
       const isCode = node.marks?.some((mark) => mark.type === 'code') ?? false;
       let value = isCode
@@ -954,14 +1021,14 @@ const indentLines = (text: string, indent: string, firstIndent = indent): string
     .map((line, index) => (line === '' ? line : `${index === 0 ? firstIndent : indent}${line}`))
     .join('\n');
 
-const listMarkdown = (list: EditorNode): string => {
+const listMarkdown = (list: EditorNode, context: RenderContext): string => {
   const start = typeof list.attrs?.start === 'number' ? list.attrs.start : 1;
   return (list.content ?? [])
     .map((item, index) => {
       const checkbox = item.type === 'taskItem' ? (item.attrs?.checked === true ? '[x] ' : '[ ] ') : '';
       const marker = list.type === 'orderedList' ? `${start + index}. ` : `- ${checkbox}`;
       const body = (item.content ?? [])
-        .map(blockMarkdown)
+        .map((block) => blockMarkdown(block, context))
         .filter((block) => block !== '')
         .join('\n');
       return indentLines(body, '  ', marker);
@@ -969,13 +1036,13 @@ const listMarkdown = (list: EditorNode): string => {
     .join('\n');
 };
 
-const tableMarkdown = (table: EditorNode): string => {
+const tableMarkdown = (table: EditorNode, context: RenderContext): string => {
   const rows = (table.content ?? []).map(
     (row) =>
       `| ${(row.content ?? [])
         .map((cell) =>
           (cell.content ?? [])
-            .map((block) => inlineMarkdown(block.content ?? []))
+            .map((block) => inlineMarkdown(block.content ?? [], context))
             .join(' ')
             .replaceAll('|', '\\|'),
         )
@@ -987,20 +1054,40 @@ const tableMarkdown = (table: EditorNode): string => {
   );
 };
 
-const blockMarkdown = (node: EditorNode): string => {
+const footnoteDefinition = (node: EditorNode, context: RenderContext): string => {
+  const body = blocksToMarkdown(node.content ?? [], context).trim();
+  const [first, ...rest] = body.split('\n');
+  const indented = [first ?? '', ...rest.map((line) => (line.trim() === '' ? line : `    ${line}`))].join('\n');
+  return `[^${footnoteLabel(node, context)}]: ${indented}`;
+};
+
+const tabMarkdown = (node: EditorNode, context: RenderContext): string => {
+  if (node.type !== 'tab') {
+    return blockMarkdown(node, context);
+  }
+  const label = node.content?.find((child) => child.type === 'tabLabel');
+  const panel = node.content?.find((child) => child.type === 'tabPanel');
+  const heading = `#### ${inlineMarkdown(label?.content ?? [], context)
+    .replace(/\s+/g, ' ')
+    .trim()}`;
+  const body = blocksToMarkdown(panel?.content ?? [], context);
+  return body === '' ? heading : `${heading}\n\n${body}`;
+};
+
+const blockMarkdown = (node: EditorNode, context: RenderContext): string => {
   const children = node.content ?? [];
   if (node.type === 'paragraph') {
-    return inlineMarkdown(children);
+    return inlineMarkdown(children, context);
   }
   if (node.type === 'heading') {
     const level = typeof node.attrs?.level === 'number' ? node.attrs.level : 1;
-    return `${'#'.repeat(level)} ${inlineMarkdown(children)}`;
+    return `${'#'.repeat(level)} ${inlineMarkdown(children, context)}`;
   }
   if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
-    return listMarkdown(node);
+    return listMarkdown(node, context);
   }
   if (node.type === 'blockquote') {
-    return blocksToMarkdown(children)
+    return blocksToMarkdown(children, context)
       .split('\n')
       .map((line) => (line === '' ? '>' : `> ${line}`))
       .join('\n');
@@ -1016,10 +1103,10 @@ const blockMarkdown = (node: EditorNode): string => {
     return src === '' ? '' : `![${stringAttr(node, 'alt')}](${src})`;
   }
   if (node.type === 'table') {
-    return tableMarkdown(node);
+    return tableMarkdown(node, context);
   }
   if (node.type === 'callout') {
-    return `:::${stringAttr(node, 'type') || 'info'}\n${blocksToMarkdown(children)}\n:::`;
+    return `:::${stringAttr(node, 'type') || 'info'}\n${blocksToMarkdown(children, context)}\n:::`;
   }
   if (node.type === 'mathBlock') {
     return `$$\n${stringAttr(node, 'text')}\n$$`;
@@ -1027,22 +1114,57 @@ const blockMarkdown = (node: EditorNode): string => {
   if (node.type === 'details') {
     const summary = children.find((child) => child.type === 'detailsSummary');
     const body = children.filter((child) => child.type !== 'detailsSummary');
-    return `<details markdown="1">\n<summary>${inlineMarkdown(summary?.content ?? [])}</summary>\n\n${blocksToMarkdown(body)}\n\n</details>`;
+    return `<details markdown="1">\n<summary>${inlineMarkdown(summary?.content ?? [], context)}</summary>\n\n${blocksToMarkdown(body, context)}\n\n</details>`;
+  }
+  if (node.type === 'footnotes') {
+    return children
+      .map((child) => (child.type === 'footnote' ? footnoteDefinition(child, context) : blockMarkdown(child, context)))
+      .filter((block) => block !== '')
+      .join('\n');
+  }
+  if (node.type === 'tabs') {
+    return children
+      .map((child) => tabMarkdown(child, context))
+      .filter((block) => block !== '')
+      .join('\n\n');
+  }
+  if (node.type === 'transclusionSource') {
+    const id = stringAttr(node, 'id');
+    const body = blocksToMarkdown(children, context);
+    const marker = `<!-- synced-block${id === '' ? '' : ` ${id}`} -->`;
+    return body === '' ? marker : `${marker}\n\n${body}`;
+  }
+  if (node.type === 'transclusionReference') {
+    const sourcePageId = stringAttr(node, 'sourcePageId');
+    return sourcePageId === '' ? '[synced block]' : `[synced block from page ${sourcePageId}]`;
+  }
+  if (node.type === 'linkCard') {
+    return linkPreviewMarkdown(node);
+  }
+  if (node.type === 'itemsByLabel') {
+    const heading = stringAttr(node, 'heading').trim();
+    return heading === '' ? 'Pages by label' : heading;
+  }
+  if (node.type === 'recentlyUpdated') {
+    return '[recently updated pages]';
   }
   if (children.length === 0) {
     const src = stringAttr(node, 'src');
     return src === '' ? '' : `[${src}](${src})`;
   }
-  return children.some((child) => child.type === 'text') ? inlineMarkdown(children) : blocksToMarkdown(children);
+  return children.some((child) => child.type === 'text')
+    ? inlineMarkdown(children, context)
+    : blocksToMarkdown(children, context);
 };
 
-const blocksToMarkdown = (nodes: EditorNode[]): string =>
+const blocksToMarkdown = (nodes: EditorNode[], context: RenderContext): string =>
   nodes
-    .map(blockMarkdown)
+    .map((node) => blockMarkdown(node, context))
     .filter((block) => block !== '')
     .join('\n\n');
 
-export const editorToMarkdown = (document: EditorNode): string => blocksToMarkdown(document.content ?? []);
+export const editorToMarkdown = (document: EditorNode): string =>
+  blocksToMarkdown(document.content ?? [], { footnoteNumbers: footnoteNumbersIn(document) });
 
 class UnsupportedMarkdownError extends Error {}
 
@@ -2523,6 +2645,15 @@ export const createDocmostClient = (config: DocmostConfig) => {
           : input.operation === 'replace'
             ? section.body
             : [];
+      // A comment keeps its thread when its text goes (counted in commentHighlightsRemoved); other content would be lost.
+      const lossyContent = findMarkdownLossyContent({ type: 'doc', content: removed }).filter(
+        (kind) => kind !== 'comment',
+      );
+      if (lossyContent.length > 0) {
+        throw new DocmostError(
+          `Refused: this section holds content Markdown cannot carry (${lossyContent.join(', ')}), which this edit would delete. Nothing changed.`,
+        );
+      }
       const after = input.operation === 'append' ? (section.body.at(-1) ?? section.heading) : section.heading;
       const result = {
         section: section.text,
