@@ -320,6 +320,26 @@ const foundPagesOutput = z.looseObject({
   nextCursor: nextCursorOutput,
 });
 
+const diffVersionOutput = z.looseObject({
+  historyId: z.string(),
+  createdAt: z.string().nullable(),
+  title: z.string().nullable(),
+});
+
+const diffPageVersionsOutput = z.looseObject({
+  pageId: z.string(),
+  from: diffVersionOutput.extend({ author: z.string().nullable() }),
+  to: diffVersionOutput,
+  titleChanged: z.boolean(),
+  stats: z.looseObject({ added: z.number(), removed: z.number() }),
+  truncated: z.boolean(),
+  nextFromLine: z
+    .number()
+    .nullable()
+    .describe('From-side line where the diff was cut; null when the whole diff is included.'),
+  diff: z.string().describe('Unified diff of the two Markdown renderings; empty when the bodies match.'),
+});
+
 const pageHistoryOutput = z.looseObject({
   revisions: z.array(
     z.looseObject({
@@ -555,7 +575,7 @@ const createServer = (): McpServer => {
     {
       instructions: readOnly
         ? 'Read-only Docmost wiki access: the tools that change Docmost are turned off. Every page argument accepts a page id, slug id or page URL.'
-        : 'Docmost wiki access. Every page argument accepts a page id, slug id or page URL. Read a page with get_page before changing it. For small changes use replace_page_text with text copied exactly from get_page output. To rewrite, add to or remove the part of a page under one heading, use update_page with heading. For whole-body rewrites use update_page with operation replace and pass the updatedAt from your read as expectedUpdatedAt. To undo changes, find the revision with list_page_history and pass its historyId to restore_page. Markdown bodies must not repeat the page title as a leading # heading. In page Markdown and comments, @[Full Name] mentions one member. To comment on a sentence, pass create_comment a quote copied from get_page.',
+        : 'Docmost wiki access. Every page argument accepts a page id, slug id or page URL. Read a page with get_page before changing it. Compare two revisions with diff_page_versions. For small changes use replace_page_text with text copied exactly from get_page output. To rewrite, add to or remove the part of a page under one heading, use update_page with heading. For whole-body rewrites use update_page with operation replace and pass the updatedAt from your read as expectedUpdatedAt. To undo changes, find the revision with list_page_history and pass its historyId to restore_page. Markdown bodies must not repeat the page title as a leading # heading. In page Markdown and comments, @[Full Name] mentions one member. To comment on a sentence, pass create_comment a quote copied from get_page.',
     },
   );
   if (readOnly) {
@@ -920,6 +940,52 @@ const createServer = (): McpServer => {
           nextCursor,
         };
       }),
+  );
+
+  server.registerTool(
+    'diff_page_versions',
+    {
+      title: 'Diff two Docmost page versions',
+      description:
+        'Compares two saved revisions of a page, or one revision with the current page, as a line-by-line unified diff of their Markdown. Omit toHistoryId to compare fromHistoryId with the page as it is now. The diff follows the Markdown rendering, so a change Markdown cannot show, such as colour or a comment highlight, may be absent.',
+      inputSchema: {
+        pageId: pageReferenceSchema,
+        fromHistoryId: z.string().min(1).describe('Revision id from list_page_history; the older side of the diff.'),
+        toHistoryId: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Revision id to compare against. Omit it to compare with the page's current body."),
+        context: z
+          .number()
+          .int()
+          .min(0)
+          .max(10)
+          .optional()
+          .describe('Unchanged lines to keep around each change. Defaults to 3.'),
+        maxLines: z
+          .number()
+          .int()
+          .min(1)
+          .max(2000)
+          .optional()
+          .describe('Maximum lines of diff text to return. Defaults to 400.'),
+      },
+      outputSchema: diffPageVersionsOutput,
+      annotations: readOnlyAnnotations,
+    },
+    ({ pageId, fromHistoryId, toHistoryId, context, maxLines }) =>
+      runTool<typeof diffPageVersionsOutput>(
+        (client) =>
+          client.diffPageVersions({
+            pageId,
+            fromHistoryId,
+            toHistoryId,
+            context: context ?? 3,
+            maxLines: maxLines ?? 400,
+          }),
+        ({ diff, ...header }) => `${toJson(header)}\n\n---\n\n${diff}`,
+      ),
   );
 
   server.registerTool(
