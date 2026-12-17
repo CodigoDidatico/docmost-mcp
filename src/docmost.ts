@@ -697,8 +697,8 @@ export const editInPlace = (
 
 const MENTION_PATTERN = /@\[([^\]\n]+)\]/g;
 const MENTION_SEARCH_LIMIT = 100;
-const MENTION_SENTINEL_START = '\uE000';
-const MENTION_SENTINEL_END = '\uE001';
+// Docmost's Markdown import drops private-use characters, so the placeholder is plain letters and digits.
+const MENTION_PLACEHOLDER = /MCPMENTION[A-Za-z0-9]+N[0-9]+X/g;
 
 type Member = { id: string; name: string };
 
@@ -760,17 +760,27 @@ const replaceProseMentions = (line: string, replace: (name: string) => string | 
     .join('');
 };
 
-const sentinelMarkdown = (markdown: string, members: Map<string, Member>): string =>
-  mapMarkdownLines(markdown, (line, fenced) =>
+const placeholderMarkdown = (
+  markdown: string,
+  members: Map<string, Member>,
+): { markdown: string; placeholders: Map<string, Member> } => {
+  const nonce = randomUUID().replaceAll('-', '');
+  const placeholders = new Map<string, Member>();
+  const written = mapMarkdownLines(markdown, (line, fenced) =>
     fenced
       ? line
       : replaceProseMentions(line, (name) => {
           const member = members.get(normalizeName(name));
-          return member === undefined
-            ? undefined
-            : `${MENTION_SENTINEL_START}${normalizeName(name)}${MENTION_SENTINEL_END}`;
+          if (member === undefined) {
+            return undefined;
+          }
+          const placeholder = `MCPMENTION${nonce}N${placeholders.size}X`;
+          placeholders.set(placeholder, member);
+          return placeholder;
         }),
   );
+  return { markdown: written, placeholders };
+};
 
 const applyMentionSyntax = (markdown: string, labels: string[]): string => {
   const pending = [...labels];
@@ -807,30 +817,22 @@ const applyMentionSyntax = (markdown: string, labels: string[]): string => {
 
 const spliceMentionText = (
   node: EditorNode,
-  members: Map<string, Member>,
+  placeholders: Map<string, Member>,
   creatorId: string | undefined,
 ): EditorNode[] => {
   const value = node.text ?? '';
-  if (!value.includes(MENTION_SENTINEL_START)) {
-    return [node];
-  }
   const nodes: EditorNode[] = [];
   let consumed = 0;
-  let start = value.indexOf(MENTION_SENTINEL_START);
-  while (start !== -1) {
-    const end = value.indexOf(MENTION_SENTINEL_END, start + 1);
-    if (end === -1) {
-      break;
+  for (const match of value.matchAll(MENTION_PLACEHOLDER)) {
+    const member = placeholders.get(match[0]);
+    if (member === undefined) {
+      continue;
     }
-    const member = members.get(value.slice(start + 1, end));
-    if (member !== undefined) {
-      if (start > consumed) {
-        nodes.push({ ...node, text: value.slice(consumed, start) });
-      }
-      nodes.push(mentionNode(member, creatorId));
-      consumed = end + 1;
+    if (match.index > consumed) {
+      nodes.push({ ...node, text: value.slice(consumed, match.index) });
     }
-    start = value.indexOf(MENTION_SENTINEL_START, end + 1);
+    nodes.push(mentionNode(member, creatorId));
+    consumed = match.index + match[0].length;
   }
   if (consumed === 0) {
     return [node];
@@ -838,19 +840,23 @@ const spliceMentionText = (
   if (consumed < value.length) {
     nodes.push({ ...node, text: value.slice(consumed) });
   }
-  return nodes.filter((child) => child.type !== 'text' || (child.text ?? '') !== '');
+  return nodes;
 };
 
-const spliceMentions = (node: EditorNode, members: Map<string, Member>, creatorId: string | undefined): EditorNode => {
+const spliceMentions = (
+  node: EditorNode,
+  placeholders: Map<string, Member>,
+  creatorId: string | undefined,
+): EditorNode => {
   if (node.type === 'codeBlock' || node.content === undefined) {
     return node;
   }
   const content = node.content.flatMap((child) => {
     const coded = (child.marks ?? []).some((mark) => mark.type === 'code');
     if (child.type === 'text' && !coded) {
-      return spliceMentionText(child, members, creatorId);
+      return spliceMentionText(child, placeholders, creatorId);
     }
-    return [spliceMentions(child, members, creatorId)];
+    return [spliceMentions(child, placeholders, creatorId)];
   });
   const { content: _content, ...rest } = node;
   return { ...rest, ...(content.length > 0 ? { content } : {}) };
@@ -2388,27 +2394,28 @@ export const createDocmostClient = (config: DocmostConfig) => {
       if (!(error instanceof UnsupportedMarkdownError)) {
         throw error;
       }
-      // Docmost's own Markdown parser keeps tables, images and callouts; the sentinels become mention nodes after.
-      return { content: sentinelMarkdown(markdown, context.members), format: 'markdown', splice: context.members };
+      // Docmost's own Markdown parser keeps tables, images and callouts; the placeholders become mention nodes after.
+      const { markdown: written, placeholders } = placeholderMarkdown(markdown, context.members);
+      return { content: written, format: 'markdown', splice: placeholders };
     }
   };
 
-  const hasSentinel = (node: EditorNode): boolean =>
-    (node.text ?? '').includes(MENTION_SENTINEL_START) || (node.content ?? []).some(hasSentinel);
+  const hasPlaceholder = (node: EditorNode): boolean =>
+    /MCPMENTION[A-Za-z0-9]+N[0-9]+X/.test(node.text ?? '') || (node.content ?? []).some(hasPlaceholder);
 
-  // Turns the sentinels just written into mention nodes. Through the live document only the blocks holding them
+  // Turns the placeholders just written into mention nodes. Through the live document only the blocks holding them
   // change, merging with anyone editing; without it, the saved page is rewritten from its editor JSON.
-  const materializeMentions = async (pageId: string, members: Map<string, Member>): Promise<DocmostPage> => {
+  const materializeMentions = async (pageId: string, placeholders: Map<string, Member>): Promise<DocmostPage> => {
     const creatorId = await currentAccountId();
     const attempt = await openLive(pageId);
     if ('live' in attempt) {
       const { live } = attempt;
       try {
-        const blocks = (live.document.content ?? []).filter(hasSentinel);
+        const blocks = (live.document.content ?? []).filter(hasPlaceholder);
         if (blocks.length > 0) {
           live.transact(() => {
             for (const block of blocks) {
-              live.insertBlocks(block, [spliceMentions(block, members, creatorId)]);
+              live.insertBlocks(block, [spliceMentions(block, placeholders, creatorId)]);
             }
             live.deleteBlocks(blocks);
           });
@@ -2427,7 +2434,7 @@ export const createDocmostClient = (config: DocmostConfig) => {
         '/pages/update',
         {
           pageId,
-          content: spliceMentions(editor.content ?? { type: 'doc' }, members, creatorId),
+          content: spliceMentions(editor.content ?? { type: 'doc' }, placeholders, creatorId),
           operation: 'replace',
           format: 'json',
         },

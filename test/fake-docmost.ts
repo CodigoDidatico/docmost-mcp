@@ -104,8 +104,11 @@ export const START_TIME = '2026-11-25T10:00:00.000Z';
 export const ACCOUNT: FakeMember = { id: 'user-1', name: 'Test Account' };
 export const WORKSPACE = { id: 'workspace-1', name: 'Test Workspace' };
 
+// Docmost's Markdown import drops private-use characters.
+const importedMarkdown = (markdown: string): string => markdown.replace(/[\uE000-\uF8FF]/g, '');
+
 const paragraphsFrom = (markdown: string): EditorNode[] =>
-  markdown
+  importedMarkdown(markdown)
     .split(/\n{2,}/)
     .filter((block) => block !== '')
     .map((block) => ({ type: 'paragraph', content: [{ type: 'text', text: block }] }));
@@ -888,7 +891,7 @@ export const startFakeDocmost = async (
         title: typeof body.title === 'string' ? body.title : '',
         spaceId: typeof body.spaceId === 'string' ? body.spaceId : SPACE_ID,
         parentPageId: typeof body.parentPageId === 'string' ? body.parentPageId : null,
-        markdown: typeof body.content === 'string' ? body.content : '',
+        markdown: typeof body.content === 'string' ? importedMarkdown(body.content) : '',
       });
       if (body.format === 'json' && isEditorNode(body.content)) {
         page.json = body.content.type === 'doc' ? body.content : doc(body.content);
