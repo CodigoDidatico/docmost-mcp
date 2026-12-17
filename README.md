@@ -37,9 +37,12 @@ Docmost's official MCP server and API keys are part of its paid Enterprise editi
 
 | Tool | What it does |
 |---|---|
-| `get_workspace` | Returns the workspace with its member count, the account the server is signed in as with its email and role, and the spaces it can see with their ids |
-| `get_space` | Returns one space, with its description, visibility, member count, this account's role and its home page |
+| `get_workspace` | Returns the workspace with its member count, the account the server is signed in as with its email and role, and the spaces it can see with their ids and whether this account watches each one |
+| `get_space` | Returns one space, with its description, visibility, member count, this account's role, whether this account watches it, and its home page |
 | `list_members` | Lists the workspace's members with names, emails and roles, optionally filtered by name or email |
+| `list_notifications` | Lists this account's notifications, newest first, with how many are still unread; `type` selects direct notices, page updates, or both |
+| `mark_notifications_read` | Marks notifications read by id, or all of them, and returns the unread count |
+| `set_watch` | Watches or unwatches one page or one space |
 | `create_space` | Creates a space with a name and slug; needs a workspace admin |
 | `update_space` | Renames a space or changes its slug or description; needs space admin rights |
 | `list_pages` | Lists the root pages of a space, or the children of a page, with each page's `updatedAt` on Docmost 0.97 and newer; `depth` nests the tree that many levels |

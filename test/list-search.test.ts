@@ -125,6 +125,7 @@ test('get_space returns one space with its role and home page', async (t) => {
     visibility: 'private',
     memberCount: 4,
     role: 'writer',
+    watching: false,
     homePage: {
       id: 'home',
       slugId: 'Shome',
@@ -154,7 +155,7 @@ test('get_workspace lists every space, and says when it stopped at the item cap'
 
   const { server: smallServer } = await startHarness(t, []);
   const small = JSON.parse((await smallServer.call('get_workspace')).text);
-  assert.deepEqual(small.spaces, [{ id: SPACE_ID, name: 'General', slug: 'general' }]);
+  assert.deepEqual(small.spaces, [{ id: SPACE_ID, name: 'General', slug: 'general', watching: false }]);
   assert.equal(small.note, undefined);
 });
 

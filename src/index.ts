@@ -232,7 +232,12 @@ const liveMergeOutput = z.boolean().describe('Whether the change went into the l
 
 const liveMergeSkippedOutput = z.string().optional().describe('Why the live document was not used.');
 
-const spaceOutput = spaceSchema.loose();
+const spaceOutput = spaceSchema.loose().extend({
+  watching: z
+    .boolean()
+    .optional()
+    .describe('Whether this account watches the space. Absent when this Docmost has no space-watch API.'),
+});
 
 const spaceDetailsOutput = z.looseObject({
   id: z.string(),
@@ -242,6 +247,12 @@ const spaceDetailsOutput = z.looseObject({
   visibility: z.string().nullable().describe('open, visible to every workspace member, or private.'),
   memberCount: z.number().nullable(),
   role: z.string().nullable().describe("This account's role in the space: admin, writer or reader."),
+  watching: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether this account watches the space. Absent when this Docmost has no space-watch API, or the account cannot read space settings.',
+    ),
   homePage: z
     .looseObject({
       id: z.string(),
@@ -594,18 +605,25 @@ const createServer = (): McpServer => {
     {
       title: 'Get the Docmost workspace',
       description:
-        'Returns the workspace with its member count, the account this server is signed in as with its email and role, and the spaces that account can see with the space ids the other tools take.',
+        'Returns the workspace with its member count, the account this server is signed in as with its email and role, and the spaces that account can see with the space ids the other tools take. Each space says whether this account is watching it, when the server supports space watches.',
       inputSchema: {},
       outputSchema: workspaceOutput,
       annotations: readOnlyAnnotations,
     },
     () =>
       runTool<typeof workspaceOutput>(async (client) => {
-        const [{ user, workspace }, spaces] = await Promise.all([client.getCurrentUser(), client.listSpaces()]);
+        const [{ user, workspace }, spaces, watchedSpaceIds] = await Promise.all([
+          client.getCurrentUser(),
+          client.listSpaces(),
+          client.listWatchedSpaceIds(),
+        ]);
+        const watched = watchedSpaceIds === undefined ? undefined : new Set(watchedSpaceIds);
         return {
           workspace: { id: workspace.id, name: workspace.name ?? null, memberCount: workspace.memberCount ?? null },
           account: { id: user.id, name: user.name ?? null, email: user.email ?? null, role: user.role ?? null },
-          spaces: spaces.items,
+          spaces: spaces.items.map((space) =>
+            watched === undefined ? space : { ...space, watching: watched.has(space.id) },
+          ),
           ...(spaces.complete ? {} : { note: `first ${MAX_LIST_ITEMS} spaces only; the rest were not fetched` }),
         };
       }),
@@ -616,7 +634,7 @@ const createServer = (): McpServer => {
     {
       title: 'Get a Docmost space',
       description:
-        "Returns one space by id, with its description, visibility, member count, this account's role, and its home page. Any member of the space can read it.",
+        "Returns one space by id, with its description, visibility, member count, this account's role, whether this account is watching it, and its home page. Any member of the space can read it.",
       inputSchema: { spaceId: z.string().min(1).describe('Space id from get_workspace.') },
       outputSchema: spaceDetailsOutput,
       annotations: readOnlyAnnotations,
@@ -650,6 +668,110 @@ const createServer = (): McpServer => {
           })),
           nextCursor,
         };
+      }),
+  );
+
+  const notificationOutput = z.looseObject({
+    id: z.string(),
+    type: z.string(),
+    createdAt: z.string(),
+    readAt: z.string().nullable(),
+    actor: z.string().nullable(),
+    page: z
+      .looseObject({
+        id: z.string(),
+        title: z.string().nullable(),
+        slugId: z.string().nullable(),
+        url: z.string().nullable(),
+      })
+      .nullable(),
+    space: z
+      .looseObject({
+        id: z.string(),
+        name: z.string().nullable(),
+        slug: z.string().nullable(),
+      })
+      .nullable(),
+  });
+
+  const notificationListOutput = z.looseObject({
+    unreadCount: z.number(),
+    notifications: z.array(notificationOutput),
+    nextCursor: nextCursorOutput,
+  });
+
+  const markedNotificationsOutput = z.looseObject({ unreadCount: z.number() });
+
+  const watchOutput = z.looseObject({
+    pageId: z.string().optional(),
+    spaceId: z.string().optional(),
+    watching: z.boolean(),
+  });
+
+  server.registerTool(
+    'list_notifications',
+    {
+      title: 'List Docmost notifications',
+      description:
+        'Lists notifications for the signed-in account, newest first, with the number still unread. type direct is every notice except page updates, updates is page updates, and all, the default, is both.',
+      inputSchema: {
+        type: z.enum(['direct', 'updates', 'all']).optional().describe('Which inbox to read. Defaults to all.'),
+        limit: listLimitSchema,
+        cursor: cursorSchema,
+      },
+      outputSchema: notificationListOutput,
+      annotations: readOnlyAnnotations,
+    },
+    ({ type, limit, cursor }) =>
+      runTool<typeof notificationListOutput>((client) => client.listNotifications(type, limit ?? 20, cursor)),
+  );
+
+  server.registerTool(
+    'mark_notifications_read',
+    {
+      title: 'Mark Docmost notifications read',
+      description:
+        'Marks the given notifications read, or every notification when all is true, and returns how many are still unread.',
+      inputSchema: {
+        notificationIds: z
+          .array(z.string().min(1))
+          .min(1)
+          .optional()
+          .describe('Notification ids from list_notifications.'),
+        all: z.boolean().optional().describe('Mark every notification read.'),
+      },
+      outputSchema: markedNotificationsOutput,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    ({ notificationIds, all }) =>
+      runTool<typeof markedNotificationsOutput>(async (client) => {
+        if ((all === true) === (notificationIds !== undefined)) {
+          throw new Error('Pass notificationIds, or all: true, and not both.');
+        }
+        return client.markNotificationsRead({ notificationIds, all });
+      }),
+  );
+
+  server.registerTool(
+    'set_watch',
+    {
+      title: 'Watch or unwatch a Docmost page or space',
+      description:
+        'Starts or stops notifications for one page or one space. A page accepts an id, slug id or page URL. Watching a space needs permission to read the space settings.',
+      inputSchema: {
+        pageId: pageReferenceSchema.optional().describe('Page to watch or unwatch.'),
+        spaceId: z.string().min(1).optional().describe('Space id from get_workspace.'),
+        watching: z.boolean().describe('True to watch, false to stop watching.'),
+      },
+      outputSchema: watchOutput,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    ({ pageId, spaceId, watching }) =>
+      runTool<typeof watchOutput>(async (client) => {
+        if ((pageId === undefined) === (spaceId === undefined)) {
+          throw new Error('Pass pageId or spaceId, and not both.');
+        }
+        return client.setWatch({ pageId, spaceId, watching });
       }),
   );
 
