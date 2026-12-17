@@ -4,10 +4,10 @@
   "title": "Docmost (self-hosted)",
   "description": "Read, search, edit and comment on self-hosted Docmost pages in Markdown. No Enterprise API key.",
   "repository": {
-    "url": "https://github.com/CodigoDidatico/docmost-mcp",
+    "url": "https://github.com/punyamsingh/docmost-mcp",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/CodigoDidatico/docmost-mcp",
+  "websiteUrl": "https://github.com/punyamsingh/docmost-mcp#readme",
   "version": "2.1.0",
   "packages": [
     {
