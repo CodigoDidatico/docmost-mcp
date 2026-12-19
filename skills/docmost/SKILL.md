@@ -1,6 +1,6 @@
 ---
 name: docmost
-description: Read, search, write and review Opraite's Docmost (docs.opraite.pt) with the docmost MCP server (CodigoDidatico/docmost-mcp): research recipe, safe edits, comments, page placement.
+description: "Read, search, write and review Opraite's Docmost (docs.opraite.pt) with the docmost MCP server (CodigoDidatico/docmost-mcp): research recipe, safe edits, comments, page placement."
 ---
 
 # Docmost (docs.opraite.pt)
