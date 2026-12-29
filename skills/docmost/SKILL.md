@@ -22,9 +22,10 @@ Always search all three: Product Team `PT`, Development Team `DT`, AI Team `AI`.
 - Always `get_page` first and edit that; never rewrite from memory.
 - Small change: `replace_page_text` with text copied exactly from `get_page` (merges live with open editors).
 - One section: `update_page` with `heading` (replace, append, prepend, delete).
+- Table rows: `update_page` with `rows` (one array per row, one cell per column; `table` picks one of several). Works on pages with comments, mentions or diagrams.
 - Whole body: `update_page` replace with `expectedUpdatedAt` from the read. Refused on pages holding comments, diagrams or embeds: edit by section instead.
 - New page: `create_page` with `parentPageId`; order with `beforePageId` / `afterPageId`. Verify with `list_pages` (`depth` for the tree).
-- Images and files: `upload_attachment`, then place the returned Markdown.
+- Images and files: `upload_attachment` (`filePath`, or base64 `content` with `fileName`), then place the returned Markdown.
 - Comments: page-level, inline with `quote`, or a reply with `parentCommentId`. Resolve with `update_comment` `resolved`.
 - Mentions: `@[Full Name]` in comments and page bodies mentions and notifies a member; `get_page` shows existing mentions the same way, so writing a body back keeps them.
 - After a live edit `updatedAt` is null: Docmost saves within ~45 s; a history revision appears 1-5 min later.
@@ -107,8 +108,9 @@ Visual rules:
 ### Markdown the MCP writes
 - Callouts: `:::info`, `:::success`, `:::warning`, `:::danger`, closed by `:::`.
 - Toggles: `<details>` with a `<summary>` line.
+- Dates: `<time data-type="date" datetime="YYYY-MM-DD"></time>`, also in table cells.
 - Math: `$inline$`, `$$` blocks. Mermaid: a fenced code block with language `mermaid`.
-- A section edit (`update_page` with `heading`) cannot write tables, images, callouts or HTML: use `replace_page_text`, or `update_page` without `heading`.
+- A section edit (`update_page` with `heading`) cannot write tables, images, callouts or HTML: use `replace_page_text`, `update_page` with `rows` for table rows, or `update_page` without `heading`.
 - Draw.io and Excalidraw diagrams, synced blocks and the space home page are set in the Docmost editor. Page icons: `update_page` `icon`.
 - A section replace or delete is refused when it would remove a diagram, footnote, tabs or a synced block; a comment on replaced text keeps its thread and loses only the highlight.
 - Saved revisions render footnotes as `[^n]`, tabs as `####` headings and synced-block references as a placeholder; read the source page for their content.
